@@ -1,4 +1,5 @@
 "use client";
+import { INVENTORY_SERIALIZATION_EVENT } from "@/lib/itemSerialization";
 import { offlineStore } from "@/lib/offline";
 import { OfflineStatus } from "@/components/OfflineWorkspace";
 
@@ -97,6 +98,7 @@ type MatrixModelRow = {
   in_use_qty?: number | null;
   maintenance_qty?: number | null;
   in_ksa_qty?: number | null;
+  quantity_only?: boolean;
 };
 
 type MatrixRow = {
@@ -169,6 +171,7 @@ export default function TopBar() {
   const searchRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const searchLoadRef = useRef<Promise<void> | null>(null);
+  const searchRevision = useRef(0);
 
   const [userName, setUserNameState] = useState<string | null>(null);
   const [loggedIn, setLoggedIn] = useState(false);
@@ -184,6 +187,11 @@ export default function TopBar() {
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState("");
   const [searchIndex, setSearchIndex] = useState<SearchIndex | null>(null);
+  useEffect(() => {
+    const invalidate = () => { searchRevision.current++; setSearchIndex(null); searchLoadRef.current = null; };
+    window.addEventListener(INVENTORY_SERIALIZATION_EVENT, invalidate);
+    return () => window.removeEventListener(INVENTORY_SERIALIZATION_EVENT, invalidate);
+  }, []);
   const [activeSearchDraft, setActiveSearchDraft] = useState<EquipmentList | null>(null);
   const [searchPickerTarget, setSearchPickerTarget] = useState<NonNullable<SearchResult["addTarget"]> | null>(null);
 
@@ -367,6 +375,7 @@ export default function TopBar() {
 
     setSearchLoading(true);
     setSearchError("");
+    const revision = searchRevision.current;
 
     const request = (async () => {
       try {
@@ -378,7 +387,7 @@ export default function TopBar() {
             fetchAllRows("units", "id,item_id,unit_no,serial"),
             fetchAllRows(
               "matrix_models",
-              "id,name,category_id,subcategory_id,item_type,block_name,total_qty,in_use_qty,maintenance_qty,in_ksa_qty"
+              "id,name,category_id,subcategory_id,item_type,block_name,total_qty,in_use_qty,maintenance_qty,in_ksa_qty,quantity_only"
             ),
             fetchAllRows(
               "matrix_rows",
@@ -386,6 +395,7 @@ export default function TopBar() {
             ),
           ]);
 
+        if (revision !== searchRevision.current) return;
         setSearchIndex({
           categories: categories as CategoryRow[],
           subcategories: subcategories as SubcategoryRow[],
@@ -398,8 +408,7 @@ export default function TopBar() {
         console.error("inventory search error:", error);
         setSearchError(error?.message || "Failed to load inventory search.");
       } finally {
-        setSearchLoading(false);
-        searchLoadRef.current = null;
+        if (revision === searchRevision.current) { setSearchLoading(false); searchLoadRef.current = null; }
       }
     })();
 
@@ -531,7 +540,7 @@ export default function TopBar() {
 
       results.push({
         key: `matrix-model-${model.id}`,
-        kind: genericMatrixItem
+        kind: model.quantity_only ? "Equipment" : genericMatrixItem
           ? "Matrix item"
           : model.item_type === "cable"
             ? "Cable group"

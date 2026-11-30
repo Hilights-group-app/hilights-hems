@@ -1,4 +1,5 @@
 "use client";
+import { orderLightingGroups, sortByFixtureId } from "@/lib/equipmentListOrder";
 
 import { createBrowserId } from "@/lib/browserId";
 
@@ -132,6 +133,8 @@ const LIST_ITEM_SELECT = `
   returned_ok_quantity,
   returned_maintenance_quantity,
   metadata,
+  draft_sort_order,
+  draft_category,
   created_at
 `;
 
@@ -524,7 +527,8 @@ export default function EquipmentListsSidebar() {
       }
     }
 
-    return Array.from(groups.values());
+    return orderLightingGroups(Array.from(groups.values()).map(group => group.items.every(item => item.inventory_record_type === "unit")
+      ? { ...group, items: sortByFixtureId(group.items) } : group));
   }, [activeListItems]);
 
   useEffect(() => {

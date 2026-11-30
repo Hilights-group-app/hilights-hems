@@ -1,11 +1,12 @@
 import { createClient } from "@/lib/supabase/client";
 import { createBrowserId } from "@/lib/browserId";
 
-export type PhotoPurpose = "item" | "avatar" | "report";
+export type PhotoPurpose = "item" | "avatar" | "report" | "led_report";
 const SETTINGS = {
   item: { maxSide: 260, maxBytes: 80 * 1024, quality: 0.72 },
   avatar: { maxSide: 256, maxBytes: 64 * 1024, quality: 0.72 },
   report: { maxSide: 1280, maxBytes: 350 * 1024, quality: 0.8 },
+  led_report: { maxSide: 1280, maxBytes: 120 * 1024, quality: 0.62 },
 };
 
 /** Never fall back to saving the original file when compression fails. */
@@ -50,7 +51,7 @@ export async function compressEquipmentPhoto(file: File, purpose: PhotoPurpose =
 
 export async function uploadEquipmentPhoto(file: File, purpose: PhotoPurpose = "item"): Promise<string> {
   const blob = await compressEquipmentPhoto(file, purpose);
-  const folder = purpose === "report" ? "unit-reports" : purpose === "avatar" ? "avatars" : "items";
+  const folder = purpose === "report" || purpose === "led_report" ? "unit-reports" : purpose === "avatar" ? "avatars" : "items";
   const extension = blob.type === "image/webp" ? "webp" : "jpg";
   const path = `${folder}/thumbs/${createBrowserId()}.${extension}`;
   const client = createClient();

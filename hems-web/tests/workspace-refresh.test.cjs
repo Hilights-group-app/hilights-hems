@@ -141,6 +141,7 @@ function environment(options = {}) {
     '@/lib/browserId': { createBrowserId: () => 'test-tab' },
     '@/lib/workspaceRefresh': refresh,
     '@/lib/equipmentLists': lists,
+    '@/lib/equipmentListOrder': load('lib/equipmentListOrder.ts'),
     '@/lib/importantActivity': { IMPORTANT_ACTIVITY_FILTER: 'important', isImportantActivity: () => true },
     '@/lib/catalogStore': { CATALOG_CACHE_KEY: 'catalog', CATALOG_CHANGED_EVENT: 'catalog-change', readCatalog: () => Promise.resolve({ categories: [] }) },
     '@/lib/authStore': {

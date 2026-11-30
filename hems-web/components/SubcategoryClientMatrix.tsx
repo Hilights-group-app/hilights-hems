@@ -3,6 +3,8 @@ import { ReservationReadStatus, ReservedForStock } from "@/components/ReservedSt
 
 import { uploadEquipmentPhoto as uploadPhoto } from "@/lib/imageUploads";
 import InventoryDescriptionEditor from "@/components/InventoryDescriptionEditor";
+import InventoryPackingEditor, { InventoryPackingField } from "@/components/InventoryPackingEditor";
+import { parsePcsPerBox } from "@/lib/inventoryPacking";
 
 import { usePendingReservations } from "@/lib/usePendingReservations";
 import { withReservedStats } from "@/lib/pendingReservations";
@@ -35,6 +37,7 @@ type MatrixItemRow = {
   subcategory_id: string;
   name: string;
   description?: string | null;
+  pcs_per_box?: number | null;
   photo_data: string | null;
   item_type: "unit" | "cable" | "rack" | null;
   block_name?: string | null;
@@ -48,6 +51,7 @@ type CableRow = {
   id: string;
   item_id: string;
   cable_length: string;
+  pcs_per_box?: number | null;
   total_qty: number | null;
   in_use_qty: number | null;
   maintenance_qty: number | null;
@@ -316,7 +320,7 @@ function groupItemsByBrand(
 }
 
 function cacheKeyFor(categoryId: string | null, subcategoryId: string | null) {
-  return `hems:${categoryId || "no-cat"}:${subcategoryId || "no-sub"}:matrix-v4`;
+  return `hems:${categoryId || "no-cat"}:${subcategoryId || "no-sub"}:matrix-v5`;
 }
 
 function readItemsCache(
@@ -564,6 +568,7 @@ export default function SubcategoryClientMatrix({
   const [blockName, setBlockName] = useState("");
   const [newBlockName, setNewBlockName] = useState("");
   const [description, setDescription] = useState("");
+  const [pcsPerBox, setPcsPerBox] = useState("");
   const [qty, setQty] = useState<number>(1);
 
   const [photo, setPhoto] = useState<string | null>(null);
@@ -1497,6 +1502,9 @@ export default function SubcategoryClientMatrix({
     const nm = itemName.trim();
     if (!nm) return;
 
+    let packing: number | null;
+    try { packing = parsePcsPerBox(pcsPerBox); } catch (error) { setAddItemError((error as Error).message); return; }
+
     const q = itemType === "cable" ? 0 : Math.max(1, Number(qty) || 1);
     const cleanBlockName =
       finalBlockName ||
@@ -1519,6 +1527,7 @@ export default function SubcategoryClientMatrix({
           subcategory_id: subcategoryId,
           name: nm,
           description: description.trim() || null,
+          pcs_per_box: packing,
           item_type: itemType,
           block_name: cleanBlockName,
           photo_data: photo || null,
@@ -1563,6 +1572,7 @@ export default function SubcategoryClientMatrix({
       setBlockName(cleanBlockName);
       setNewBlockName("");
       setDescription("");
+      setPcsPerBox("");
       setQty(1);
       setPhoto(null);
       setImageSearch("");
@@ -1598,7 +1608,13 @@ export default function SubcategoryClientMatrix({
     if (!length?.trim()) return;
 
     const totalValue = prompt("Total Qty");
+    if (totalValue === null) return;
     const total = clampQty(totalValue);
+
+    const packingValue = prompt("Pcs per box (optional; leave blank if unknown)", String(parentItem?.pcs_per_box ?? ""));
+    if (packingValue === null) return;
+    let packing: number | null;
+    try { packing = parsePcsPerBox(packingValue); } catch (error) { alert((error as Error).message); return; }
 
     const { data, error } = await supabase
       .from("matrix_rows")
@@ -1606,6 +1622,7 @@ export default function SubcategoryClientMatrix({
         item_id: itemId,
         model_id: itemId,
         cable_length: length.trim(),
+        pcs_per_box: packing,
         total_qty: total,
         in_use_qty: 0,
         maintenance_qty: 0,
@@ -2061,6 +2078,12 @@ export default function SubcategoryClientMatrix({
             item.id === selectedItem.id ? { ...item, description: nextDescription } : item
           ))}
         />
+        <InventoryPackingEditor key={selectedItem.id} recordType="matrix_model"
+          recordId={selectedItem.id} value={selectedItem.pcs_per_box} disabled={!editable}
+          onSaved={value => setItems(current => current.map(item => item.id === selectedItem.id ? { ...item, pcs_per_box: value } : item))} />
+        {selectedItem.item_type === "cable" || selectedItem.item_type === "rack" ? (
+          <p className="text-[10px] leading-4 text-gray-500">Default for new rows. Select an existing length or rack item to edit its packing separately.</p>
+        ) : null}
 
         <label className="text-[8px] font-semibold uppercase tracking-wide text-gray-500">
           Block
@@ -2218,6 +2241,13 @@ export default function SubcategoryClientMatrix({
             className="mt-1 h-9 w-full rounded-xl border border-gray-300 bg-white px-3 text-[10px] font-semibold normal-case tracking-normal text-gray-900 outline-none focus:border-black disabled:bg-gray-50"
           />
         </label>
+
+        <InventoryPackingEditor key={selectedCableRowInfo.row.id} recordType="matrix_row"
+          recordId={selectedCableRowInfo.row.id} value={selectedCableRowInfo.row.pcs_per_box} disabled={!editable}
+          onSaved={value => setCableRowsByItem(current => ({ ...current,
+            [selectedCableRowInfo.item.id]: (current[selectedCableRowInfo.item.id] ?? []).map(row =>
+              row.id === selectedCableRowInfo.row.id ? { ...row, pcs_per_box: value } : row),
+          }))} />
 
         <div className="grid grid-cols-2 gap-2">
           {(
@@ -2417,6 +2447,8 @@ export default function SubcategoryClientMatrix({
                     </p>
                   ) : null}
 
+                  {it.pcs_per_box ? <p className="mt-1 text-[9px] font-medium text-gray-500">{it.pcs_per_box} pcs / box</p> : null}
+
                   <AllocationBadges
                     allocations={
                       allocationsByRecordKey[`matrix_model:${it.id}`] || []
@@ -2543,6 +2575,8 @@ export default function SubcategoryClientMatrix({
                   </p>
                 ) : null}
 
+                {it.pcs_per_box ? <p className="mt-1 text-[9px] font-medium text-gray-500">{it.pcs_per_box} pcs / box</p> : null}
+
               </div>
             </div>
 
@@ -2645,6 +2679,7 @@ export default function SubcategoryClientMatrix({
                           ) : null}
                         </div>
                         <ReservedForStock type="matrix_row" id={row.id} />
+                        {row.pcs_per_box ? <p className="mt-1 text-[9px] font-medium text-gray-500">{row.pcs_per_box} pcs / box</p> : null}
                         <AllocationBadges allocations={rowAllocations} />
                       </div>
 
@@ -2772,6 +2807,8 @@ export default function SubcategoryClientMatrix({
                     {it.description}
                   </p>
                 ) : null}
+
+                {it.pcs_per_box ? <p className="mt-1 text-[9px] font-medium text-gray-500">{it.pcs_per_box} pcs / box</p> : null}
 
                 <AllocationBadges
                   allocations={
@@ -3041,6 +3078,8 @@ export default function SubcategoryClientMatrix({
                 </option>
               ))}
             </select>
+
+            <InventoryPackingField value={pcsPerBox} onChange={setPcsPerBox} disabled={addingItem} />
 
             <input
               value={newBlockName}

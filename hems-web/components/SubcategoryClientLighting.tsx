@@ -7,6 +7,14 @@ import { withReservedStats } from "@/lib/pendingReservations";
 import { ReservedForStock, ReservationReadStatus } from "@/components/ReservedStockBadge";
 import InventoryRouteLoading from "@/components/InventoryRouteLoading";
 import InventoryDescriptionEditor from "@/components/InventoryDescriptionEditor";
+import InventoryPackingEditor, { InventoryPackingField } from "@/components/InventoryPackingEditor";
+import { parsePcsPerBox } from "@/lib/inventoryPacking";
+import ItemSerializationSwitch, { SerializedSwitch } from "@/components/ItemSerializationSwitch";
+import QuantityItemStockEditor from "@/components/QuantityItemStockEditor";
+import EquipmentListMatrixQuantityAction from "@/components/QuantityOnlyListAction";
+import QuantityItemMovements, { useQuantityItemMovements } from "@/components/QuantityItemMovements";
+import MaintenanceRepairBadge from "@/components/MaintenanceRepairBadge";
+import { isQuantityItem, itemTable, itemFieldPatch, readQuantityItems, quantityListTarget, serializationChanged, type QuantityStock } from "@/lib/itemSerialization";
 
 import { getAppLayout } from "@/lib/appLayout";
 
@@ -55,9 +63,12 @@ type ItemRow = {
   id: string;
   name: string;
   description?: string | null;
+  pcs_per_box?: number | null;
   photo_url: string | null;
   subcategory_id: string;
   fixture_type: string | null;
+  serialized?: boolean;
+  stock?: QuantityStock;
 };
 
 type ItemStats = {
@@ -176,7 +187,7 @@ function countByStatus(statuses: UnitStatus[]): ItemStats {
 }
 
 function cacheKeyFor(category: string, subcategory: string) {
-  return `hems:${category}:${subcategory}:fixtures:v4`;
+  return `hems:${category}:${subcategory}:fixtures:v6`;
 }
 
 function allocationLabel(list: EquipmentList) {
@@ -355,7 +366,11 @@ export default function SubcategoryClientLighting({
   const [brand, setBrand] = useState("");
   const [model, setModel] = useState("");
   const [description, setDescription] = useState("");
+  const [pcsPerBox, setPcsPerBox] = useState("");
   const [qty, setQty] = useState<number>(1);
+  const [serialized, setSerialized] = useState(true);
+  const [adding, setAdding] = useState(false);
+  const addBusy = useRef(false);
   const [photo, setPhoto] = useState<string | null>(null);
   const [saveMsg, setSaveMsg] = useState("");
   const [sidebarTarget, setSidebarTarget] = useState<HTMLElement | null>(null);
@@ -438,6 +453,7 @@ export default function SubcategoryClientLighting({
   );
 
   const activeDraftList = activeEquipmentList;
+  const quantityMovements = useQuantityItemMovements(items.filter(isQuantityItem).map(item => item.id));
 
   useEffect(() => {
     const parsed = splitBrandModel(selectedFixture?.name ?? "");
@@ -511,13 +527,14 @@ export default function SubcategoryClientLighting({
 
       const itemsRes = await supabase
         .from("items")
-        .select("id,name,description,photo_url,subcategory_id,fixture_type")
+        .select("id,name,description,pcs_per_box,photo_url,subcategory_id,fixture_type")
         .eq("subcategory_id", sid);
 
       if (itemsRes.error) throw itemsRes.error;
 
-      const list = sortItemsByBrand((itemsRes.data || []) as ItemRow[]);
-      const ids = list.map((x) => x.id);
+      const quantityItems = await readQuantityItems(supabase, sid);
+      const list = sortItemsByBrand([...(itemsRes.data || []), ...quantityItems] as ItemRow[]);
+      const ids = list.filter(item => !isQuantityItem(item)).map((x) => x.id);
 
       let stats: Record<string, ItemStats> = {};
       const allocations: Record<string, ActiveAllocation[]> = {};
@@ -669,6 +686,7 @@ export default function SubcategoryClientLighting({
         }
       }
 
+      for (const item of quantityItems) if (item.stock) stats[item.id] = item.stock;
       setItems(list);
       setStatsByItem(stats);
       setAllocationsByItem(allocations);
@@ -895,10 +913,12 @@ export default function SubcategoryClientLighting({
 
   async function updateItemPhoto(itemId: string, imageUrl: string) {
     if (!editable) return;
+    const item = items.find(row => row.id === itemId);
+    if (!item) return;
 
     const { error } = await supabase
-      .from("items")
-      .update({ photo_url: imageUrl })
+      .from(itemTable(item))
+      .update(itemFieldPatch(item, { photo_url: imageUrl }))
       .eq("id", itemId);
 
     if (error) {
@@ -1009,42 +1029,33 @@ export default function SubcategoryClientLighting({
   }
 
   async function onAdd() {
-    if (!editable || !subId) return;
+    if (!editable || !subId || addBusy.current) return;
 
     const nm = fixtureName.trim();
     const ft = fixtureType.trim();
 
     if (!nm || !ft) return;
 
-    const q = Math.max(1, Number(qty) || 1);
+    const q = Number(qty);
+    if (!Number.isInteger(q) || q < 1 || q > 10000) { setErr("Enter a whole quantity between 1 and 10000."); return; }
+    let packing: number | null;
+    try { packing = parsePcsPerBox(pcsPerBox); } catch (error) { setErr((error as Error).message); return; }
     setErr(null);
+    addBusy.current = true;
+    setAdding(true);
 
     try {
-      const insItem = await supabase
-        .from("items")
-        .insert({
-          subcategory_id: subId,
-          fixture_type: ft,
-          name: nm,
-          description: description.trim() || null,
-          photo_url: photo || null,
-        })
-        .select("id,name,description,photo_url,subcategory_id,fixture_type")
-        .single();
+      const insItem = await supabase.rpc("hems_create_switchable_item_with_packing", {
+        p_subcategory_id: subId, p_name: nm, p_block: ft,
+        p_description: description.trim() || null, p_photo: photo || null,
+        p_quantity: q, p_serialized: serialized, p_pcs_per_box: packing,
+      });
 
       if (insItem.error) throw insItem.error;
 
       const newItem = insItem.data as ItemRow;
-
-      const unitsPayload = Array.from({ length: q }, (_, i) => ({
-        item_id: newItem.id,
-        unit_no: i + 1,
-        serial: null,
-        status: "available",
-      }));
-
-      const insUnits = await supabase.from("units").insert(unitsPayload);
-      if (insUnits.error) throw insUnits.error;
+      if (!serialized) newItem.stock = { total: q, available: q, inUse: 0, maintenance: 0, inKsa: 0 };
+      serializationChanged();
 
       const nextItems = sortItemsByBrand([...items, newItem]);
       const nextStats = {
@@ -1072,6 +1083,7 @@ export default function SubcategoryClientLighting({
       setBrand("");
       setModel("");
       setDescription("");
+      setPcsPerBox("");
       setQty(1);
       setPhoto(null);
       setImageSearch("");
@@ -1086,6 +1098,9 @@ export default function SubcategoryClientLighting({
       }, 1500);
     } catch (e: any) {
       setErr(e?.message || "Add failed");
+    } finally {
+      addBusy.current = false;
+      setAdding(false);
     }
   }
 
@@ -1101,10 +1116,12 @@ export default function SubcategoryClientLighting({
 
     const clean = nextName.trim();
     if (!clean) return;
+    const item = items.find(row => row.id === itemId);
+    if (!item) return;
 
     try {
       const upd = await supabase
-        .from("items")
+        .from(itemTable(item))
         .update({ name: clean })
         .eq("id", itemId);
 
@@ -1141,8 +1158,8 @@ export default function SubcategoryClientLighting({
 
     try {
       const { error } = await supabase
-        .from("items")
-        .update({ fixture_type: clean })
+        .from(itemTable(selectedFixture))
+        .update(itemFieldPatch(selectedFixture, { fixture_type: clean }))
         .eq("id", selectedFixture.id);
 
       if (error) throw error;
@@ -1284,8 +1301,14 @@ export default function SubcategoryClientLighting({
   async function onDelete(itemId: string) {
     if (!editable) return;
     if (!confirm("Delete this fixture?")) return;
+    const item = items.find(row => row.id === itemId);
+    if (!item) return;
 
     try {
+      if (isQuantityItem(item)) {
+        const result = await supabase.rpc("hems_delete_quantity_only_item", { p_record_id: itemId });
+        if (result.error) throw result.error;
+      } else {
       const delUnits = await supabase
         .from("units")
         .delete()
@@ -1296,6 +1319,8 @@ export default function SubcategoryClientLighting({
       const delItem = await supabase.from("items").delete().eq("id", itemId);
 
       if (delItem.error) throw delItem.error;
+      }
+      serializationChanged();
 
       const nextItems = items.filter((it) => it.id !== itemId);
       const nextStats = { ...statsByItem };
@@ -1339,8 +1364,9 @@ export default function SubcategoryClientLighting({
       inUse: 0,
       maintenance: 0,
       inKsa: 0,
-    }, reservations.index.parent("unit",it.id));
-    stats.available = Math.max(0,stats.available + reservations.index.parentAdjustment("unit",it.id));
+    }, isQuantityItem(it) ? reservations.index.quantity("matrix_model", it.id) : reservations.index.parent("unit",it.id));
+    stats.available = isQuantityItem(it) ? reservations.index.available("matrix_model", it.id, stats.available)
+      : Math.max(0,stats.available + reservations.index.parentAdjustment("unit",it.id));
     const allocations = allocationsByItem[it.id] || [];
     const allocatedQuantity = allocations.reduce(
       (total, allocation) =>
@@ -1382,7 +1408,7 @@ export default function SubcategoryClientLighting({
 
                 await saveSelectedFixtureName();
                 setSelectedFixtureId(it.id);
-              } else {
+              } else if (!isQuantityItem(it)) {
                 router.push(detailsHref);
               }
             }}
@@ -1414,14 +1440,17 @@ export default function SubcategoryClientLighting({
                     </p>
                   ) : null}
 
+                  {it.pcs_per_box ? <p className="mt-1 text-[9px] font-medium text-gray-500">{it.pcs_per_box} pcs / box</p> : null}
+
                   <InventoryQuantitySummary total={stats.total} available={stats.available} maintenance={stats.maintenance} inKsa={stats.inKsa} search={it.name}/>
                 </div>
               </div>
             </div>
           </button>
 
-          <ReservedForStock type="unit" id={it.id} parent />
-          {allocations.length > 0 || existingMovementQuantity > 0 ? (
+          <ReservedForStock type={isQuantityItem(it) ? "matrix_model" : "unit"} id={it.id} parent={!isQuantityItem(it)} />
+          {isQuantityItem(it) ? <div className="px-2 pb-2 hems-wide:pl-[76px]"><QuantityItemMovements rows={quantityMovements[it.id] || []} /><MaintenanceRepairBadge recordId={it.id} /></div> : null}
+          {!isQuantityItem(it) && (allocations.length > 0 || existingMovementQuantity > 0) ? (
             <div
               data-lighting-active-allocations="true"
               className={`px-2 pb-2 hems-wide:pl-[76px] ${
@@ -1457,7 +1486,7 @@ export default function SubcategoryClientLighting({
             </div>
           ) : null}
 
-          {activeDraftList ? (
+          {isQuantityItem(it) ? <div className={`absolute top-2 z-20 hems-wide:hidden ${editable ? "right-10" : "right-2"}`}><EquipmentListMatrixQuantityAction target={quantityListTarget(it)} category={category} subcategory={subcategory} compact /></div> : activeDraftList ? (
             <button
               type="button"
               onClick={(event) => {
@@ -1476,7 +1505,7 @@ export default function SubcategoryClientLighting({
           ) : null}
 
           <div className="absolute right-2 top-2 hidden items-center gap-1.5 hems-wide:flex">
-            {activeDraftList ? (
+            {isQuantityItem(it) ? <EquipmentListMatrixQuantityAction target={quantityListTarget(it)} category={category} subcategory={subcategory} compact /> : activeDraftList ? (
               <button
                 type="button"
                 onClick={(event) => {
@@ -1491,13 +1520,13 @@ export default function SubcategoryClientLighting({
               </button>
             ) : null}
 
-            <Link
+            {!isQuantityItem(it) ? <Link
               href={detailsHref}
               onClick={(event) => event.stopPropagation()}
               className="rounded-full border border-gray-300 bg-white px-2.5 py-1 text-[9px] font-medium text-gray-700 transition hover:border-red-200 hover:bg-red-50 hover:text-red-700"
             >
               Report
-            </Link>
+            </Link> : null}
           </div>
 
           {editable ? (
@@ -1570,6 +1599,7 @@ export default function SubcategoryClientLighting({
         </p>
       </div>
 
+      <SerializedSwitch checked={serialized} disabled={adding} onChange={setSerialized} />
       <div className="add-fixture-grid grid grid-cols-1 gap-2 md:grid-cols-[210px_1fr_1fr_76px_116px_76px] md:items-center">
         <select
           value={fixtureType}
@@ -1616,6 +1646,8 @@ export default function SubcategoryClientLighting({
             className="mt-1 min-h-20 w-full resize-y rounded-2xl border border-gray-300 bg-white px-4 py-3 text-[11px] font-normal leading-5 text-gray-900 shadow-sm outline-none transition placeholder:text-gray-400 focus:border-black focus:ring-1 focus:ring-black"
           />
         </label>
+
+        <InventoryPackingField value={pcsPerBox} onChange={setPcsPerBox} disabled={adding} />
 
         <input
           value={qty}
@@ -1675,10 +1707,10 @@ export default function SubcategoryClientLighting({
 
         <button
           onClick={onAdd}
-          disabled={!canAdd}
+          disabled={!canAdd || adding}
           className="h-11 w-full rounded-2xl border border-black bg-black px-4 text-[12px] font-medium text-white shadow-sm transition hover:opacity-90 disabled:opacity-40"
         >
-          + Add
+          {adding ? "Adding…" : "+ Add"}
         </button>
       </div>
 
@@ -1794,6 +1826,10 @@ export default function SubcategoryClientLighting({
       data-lighting-tools="true"
       className="mb-4 rounded-2xl border-2 border-black bg-white p-3 shadow-sm"
     >
+      <ItemSerializationSwitch key={`${selectedFixture.id}:${selectedFixture.serialized !== false}`} item={selectedFixture} disabled={!editable} onChanged={async () => {
+        setSelectedFixtureId(null); setMobileMenuItemId(null); setListPickerItem(null); await load(true, true);
+      }} />
+      {editable && isQuantityItem(selectedFixture) ? <QuantityItemStockEditor key={`${selectedFixture.id}:${JSON.stringify(selectedFixture.stock)}`} item={selectedFixture} onSaved={async () => { await load(true, true); }} /> : null}
       <div className="mb-3">
         <div className="min-w-0 flex-1">
           <div className="text-[10px] font-bold uppercase tracking-wider text-gray-500">
@@ -1848,7 +1884,7 @@ export default function SubcategoryClientLighting({
             />
           </div>
           <InventoryDescriptionEditor
-            table="items"
+            table={itemTable(selectedFixture)}
             recordId={selectedFixture.id}
             value={selectedFixture.description}
             disabled={!editable}
@@ -1856,6 +1892,10 @@ export default function SubcategoryClientLighting({
               item.id === selectedFixture.id ? { ...item, description: nextDescription } : item
             ))}
           />
+          <InventoryPackingEditor key={`${itemTable(selectedFixture)}:${selectedFixture.id}`}
+            recordType={isQuantityItem(selectedFixture) ? "matrix_model" : "item"}
+            recordId={selectedFixture.id} value={selectedFixture.pcs_per_box} disabled={!editable}
+            onSaved={value => setItems(current => current.map(item => item.id === selectedFixture.id ? { ...item, pcs_per_box: value } : item))} />
         </div>
       </div>
 
@@ -1878,12 +1918,12 @@ export default function SubcategoryClientLighting({
       </div>
 
       <div className="grid grid-cols-1 gap-2">
-        <Link
+        {!isQuantityItem(selectedFixture) ? <Link
           href={`/inventory/${category}/${subcategory}/${selectedFixture.id}`}
           className="rounded-xl bg-black px-3 py-2.5 text-center text-[11px] font-medium text-white hover:opacity-90"
         >
           Open Fixture / Report
-        </Link>
+        </Link> : null}
 
         {editable ? (
           <>

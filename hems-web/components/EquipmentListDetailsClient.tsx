@@ -10,6 +10,7 @@ import { isSerialAvailabilityError, readDispatchUnitIssues, type DispatchUnitIss
 
 import { createBrowserId } from "@/lib/browserId";
 import { draftGroupRank, moveDraftGroup } from "@/lib/draftItemOrder";
+import { orderLightingGroups, sortByFixtureId } from "@/lib/equipmentListOrder";
 
 import {
   ArrowLeft,
@@ -509,7 +510,8 @@ function groupItems(items: EquipmentListItem[]) {
     }
   }
 
-  return Array.from(groups.values());
+  return Array.from(groups.values()).map(group => group.items.every(item => item.inventory_record_type === "unit")
+    ? { ...group, items: sortByFixtureId(group.items) } : group);
 }
 
 function categoryLabel(value: string) {
@@ -1117,7 +1119,7 @@ export default function EquipmentListDetailsClient({
   const groups = useMemo(() => groupItems(items), [items]);
   const sortedGroups = useMemo(
     () =>
-      [...groups].sort((left, right) => {
+      orderLightingGroups([...groups].sort((left, right) => {
         const leftRank = draftGroupRank(left.items);
         const rightRank = draftGroupRank(right.items);
         if (leftRank !== rightRank) return leftRank < rightRank ? -1 : 1;
@@ -1132,7 +1134,7 @@ export default function EquipmentListDetailsClient({
           leftCategory.localeCompare(rightCategory);
         if (categoryOrder !== 0) return categoryOrder;
         return left.displayName.localeCompare(right.displayName);
-      }),
+      })),
     [groups],
   );
   const visibleGroups = useMemo(()=>list
@@ -1210,7 +1212,7 @@ export default function EquipmentListDetailsClient({
     const customMove = Boolean(isDraft && targetCategory && source?.items.every((item) => item.metadata?.custom_item === true));
     const category = targetCategory === "equipment" ? "other" : targetCategory;
     const categoryChanged = customMove && source && metadataText(source.items[0], "category").toLowerCase() !== category;
-    const next = moveDraftGroup(sortedGroups, dragGroupKey, targetKey, position);
+    const next = orderLightingGroups(moveDraftGroup(sortedGroups, dragGroupKey, targetKey, position), true);
     clearDraftDrag();
     if (!categoryChanged && (next === sortedGroups || next.every((group, i) => group.key === sortedGroups[i].key))) return;
     const version = ++draftOrderVersion.current;

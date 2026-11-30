@@ -104,6 +104,11 @@ export function buildInventoryStock(input: StockInput): InventoryStockDocument {
       rows.push({ key: `item:${id}`, block: str(item.fixture_type) || (legacy ? parts.at(-1) : "") || "Unassigned", name: legacy ? parts.slice(0,-1).join(" - ") : str(item.name),
         description: str(item.description), detail: unknown.get(id) ? `${unknown.get(id)} units have an unrecognized status.` : "", counts: c, unit: "pcs", photo: photo("item", item, "photo_url") });
     }
+    for (const model of input.models.filter(row => row.quantity_only === true)) {
+      const id = str(model.id);
+      rows.push({ key: `model:${id}`, block: str(model.block_name) || "Unassigned", name: str(model.name), description: str(model.description), detail: "",
+        counts: counts(model, model.total_qty, reserved("matrix_model", id)), unit: "pcs", photo: photo("matrix_model", model, "photo_data") });
+    }
     rows.sort((a,b) => {
       const lighting = input.type === "lighting";
       return (lighting ? (fixtures.includes(a.block) ? fixtures.indexOf(a.block) : fixtures.length) - (fixtures.includes(b.block) ? fixtures.indexOf(b.block) : fixtures.length) : 0)
@@ -148,7 +153,8 @@ export async function readInventoryStock(client: SupabaseClient, subcategoryId: 
   const type = str(sub.type), matrix = ["matrix", "led_screen_units"].includes(type), led = type === "led_screen_units";
   if (type && !["matrix","led_screen_units","fixture_units","lighting","chain_hoist_units","projector_units","lens_units"].includes(type)) throw new Error("This inventory type is not supported for stock export.");
   const items = matrix ? [] : await all("items", "id,name,description,fixture_type,photo_url", "subcategory_id", [subcategoryId], 100);
-  const models = !matrix ? [] : await all("matrix_models", led ? "id,name,description,sort_order" : "id,name,description,photo_data,item_type,block_name,total_qty,in_use_qty,maintenance_qty,in_ksa_qty", "subcategory_id", [subcategoryId], 100);
+  const mixed = ["fixture_units", "lighting", "lens_units"].includes(type);
+  const models = !matrix && !mixed ? [] : await all("matrix_models", led ? "id,name,description,sort_order" : "id,name,description,photo_data,item_type,block_name,total_qty,in_use_qty,maintenance_qty,in_ksa_qty,quantity_only", "subcategory_id", [subcategoryId], 100);
   const units = matrix ? [] : await all("units", type === "chain_hoist_units" ? "id,item_id,status,expiry_date" : "id,item_id,status", "item_id", items.map(row=>str(row.id)));
   const matrixRows = !matrix ? [] : await all("matrix_rows", led ? "id,model_id,size,cabinet_model,qty,in_use_qty,maintenance_qty,in_ksa_qty,photo_data,sort_order"
     : "id,item_id,cable_length,total_qty,in_use_qty,maintenance_qty,in_ksa_qty", led ? "model_id" : "item_id", models.map(row=>str(row.id)), led ? 100 : 500);

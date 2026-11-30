@@ -3,6 +3,8 @@ import { usePendingReservations } from "@/lib/usePendingReservations";
 import { ReservedForStock, ReservationReadStatus } from "@/components/ReservedStockBadge";
 
 import ReportTestingDate from "@/components/ReportTestingDate";
+import { isOffline } from "@/lib/offline";
+import { ledEventDate, ledEventSquareMetres, ledReportHref, type LedEventReport } from "@/lib/ledEventReports";
 
 import { uploadEquipmentPhoto } from "@/lib/imageUploads";
 const uploadReportPhoto = (file: File) => uploadEquipmentPhoto(file, "report");
@@ -60,6 +62,7 @@ type IssueType =
 
 type MaintenanceLog = {
   id: string;
+  event_report_id?: string | null;
   matrix_row_id: string;
   problem_type: IssueType;
   qty: number;
@@ -361,10 +364,16 @@ export default function LedScreenReportClient({
   category,
   subcategory,
   rowId,
+  initialEventReport = null,
+  reportsHref,
+  allowNewIssues = true,
 }: {
   category: string;
   subcategory: string;
   rowId: string;
+  initialEventReport?: LedEventReport | null;
+  reportsHref?: string;
+  allowNewIssues?: boolean;
 }) {
   const supabase = useMemo(() => createClient(), []);
   const reservations = usePendingReservations();
@@ -374,6 +383,9 @@ export default function LedScreenReportClient({
   useEffect(()=>()=>{++stockReadVersion.current;},[]);
   const editPhotoInputRef = useRef<HTMLInputElement | null>(null);
   const editable = canEditReportForRoute(category, subcategory);
+  const [eventReport, setEventReport] = useState(initialEventReport);
+  const canAddIssue = editable && allowNewIssues;
+  const issueBusy = useRef(false);
 
   const backHref = useMemo(() => {
     return `/inventory/${encodeURIComponent(category)}/${encodeURIComponent(
@@ -382,8 +394,8 @@ export default function LedScreenReportClient({
   }, [category, subcategory]);
 
   const activityLink = useMemo(() => {
-    return `${backHref}/led-report/${encodeURIComponent(rowId)}`;
-  }, [backHref, rowId]);
+    return ledReportHref(`${backHref}/led-report/${encodeURIComponent(rowId)}`, eventReport?.id || "legacy");
+  }, [backHref, rowId, eventReport?.id]);
 
   const [loading, setLoading] = useState(true);
   const [viewMode, setViewMode] = useState<QtyViewMode>("sqm");
@@ -643,11 +655,13 @@ export default function LedScreenReportClient({
 
       // Model, maintenance logs and movement badges are independent after
       // resolving the cabinet row. Read them concurrently, not in a waterfall.
+      let issueQuery = supabase.from("led_maintenance_logs")
+        .select("id, event_report_id, matrix_row_id, problem_type, qty, stock_quantity, repaired_quantity, repaired_at, team_name, event_name, event_date, note, photo_data, photo_data_list, created_at, created_by")
+        .eq("matrix_row_id", rowId);
+      issueQuery = eventReport ? issueQuery.eq("event_report_id", eventReport.id) : issueQuery.is("event_report_id", null);
       const [modelResult, issueResult] = await Promise.all([
         supabase.from("matrix_models").select("id, name").eq("id", rowData.model_id).single(),
-        supabase.from("led_maintenance_logs")
-          .select("id, matrix_row_id, problem_type, qty, stock_quantity, repaired_quantity, repaired_at, team_name, event_name, event_date, note, photo_data, photo_data_list, created_at, created_by")
-          .eq("matrix_row_id", rowId).order("created_at", { ascending: false }),
+        issueQuery.order("created_at", { ascending: false }),
         loadActiveAllocations(rowId, isCurrent),
       ]);
       if (!isCurrent()) return;
@@ -692,8 +706,8 @@ export default function LedScreenReportClient({
     setIssueType("dead_pixels");
     setQty(1);
     setTeamName("");
-    setEventName("");
-    setEventDate("");
+    setEventName(eventReport?.event_name || "");
+    setEventDate(eventReport?.event_start_date || "");
     setNote("");
     setPhotoList([]);
     setPhotoError(null);
@@ -714,7 +728,7 @@ export default function LedScreenReportClient({
   );
 
   function openAddIssue() {
-    if (!editable) return;
+    if (!canAddIssue) return;
     setEditIssueId(null);
     setMobileToolsOpen(false);
     resetAddForm();
@@ -754,7 +768,8 @@ export default function LedScreenReportClient({
   }
 
   async function addIssue() {
-    if (!editable || !row) return;
+    if (!canAddIssue || !row || issueBusy.current) return;
+    if (isOffline()) { alert("App is offline. Connect to save report issues."); return; }
 
     const cleanQty = clampQty(qty);
     if (cleanQty <= 0) {
@@ -762,7 +777,7 @@ export default function LedScreenReportClient({
       return;
     }
 
-    if (isCrewDamage(issueType)) {
+    if (isCrewDamage(issueType) && !eventReport) {
       if (!teamName.trim()) {
         alert("Please enter team name");
         return;
@@ -777,20 +792,22 @@ export default function LedScreenReportClient({
       }
     }
 
+    issueBusy.current = true;
     setSaving(true);
 
     try {
       if (isTechnicalIssue(issueType)) {
         const technicalPayload = {
           matrix_row_id: row.id,
+          event_report_id: eventReport?.id || null,
           problem_type: issueType,
           qty: cleanQty,
           team_name: null,
-          event_name: null,
-          event_date: null,
-          note: null,
-          photo_data: null,
-          photo_data_list: null,
+          event_name: eventReport?.event_name || null,
+          event_date: eventReport?.event_start_date || null,
+          note: eventReport ? note.trim() || null : null,
+          photo_data: eventReport ? photoList[0] || null : null,
+          photo_data_list: eventReport && photoList.length ? photoList : null,
           created_by: getUserName?.() || null,
         };
 
@@ -798,7 +815,7 @@ export default function LedScreenReportClient({
           .from("led_maintenance_logs")
           .insert(technicalPayload)
           .select(
-            "id, matrix_row_id, problem_type, qty, stock_quantity, repaired_quantity, repaired_at, team_name, event_name, event_date, note, photo_data, photo_data_list, created_at, created_by"
+            "id, event_report_id, matrix_row_id, problem_type, qty, stock_quantity, repaired_quantity, repaired_at, team_name, event_name, event_date, note, photo_data, photo_data_list, created_at, created_by"
           );
 
         if (
@@ -835,11 +852,12 @@ export default function LedScreenReportClient({
 
       const payload = {
         matrix_row_id: row.id,
+        event_report_id: eventReport?.id || null,
         problem_type: issueType,
         qty: cleanQty,
-        team_name: teamName.trim(),
-        event_name: eventName.trim(),
-        event_date: eventDate,
+        team_name: teamName.trim() || null,
+        event_name: eventReport?.event_name || eventName.trim(),
+        event_date: eventReport ? eventReport.event_start_date : eventDate,
         note: note.trim() || null,
         photo_data: photoList[0] || null,
         photo_data_list: photoList.length > 0 ? photoList : null,
@@ -850,7 +868,7 @@ export default function LedScreenReportClient({
         .from("led_maintenance_logs")
         .insert(payload)
         .select(
-          "id, matrix_row_id, problem_type, qty, stock_quantity, repaired_quantity, repaired_at, team_name, event_name, event_date, note, photo_data, photo_data_list, created_at, created_by"
+          "id, event_report_id, matrix_row_id, problem_type, qty, stock_quantity, repaired_quantity, repaired_at, team_name, event_name, event_date, note, photo_data, photo_data_list, created_at, created_by"
         );
 
       if (error || !insertedRows || insertedRows.length === 0) {
@@ -882,6 +900,8 @@ export default function LedScreenReportClient({
       console.error("addIssue unexpected error", error);
       alert("Something went wrong");
       setSaving(false);
+    } finally {
+      issueBusy.current = false;
     }
   }
 
@@ -954,6 +974,7 @@ export default function LedScreenReportClient({
 
   async function updateSelectedIssue() {
     if (!editable || !editIssueId) return;
+    if (isOffline()) { alert("App is offline. Connect to edit report issues."); return; }
 
     const cleanQty = clampQty(editQty);
     if (cleanQty <= 0) {
@@ -965,7 +986,7 @@ export default function LedScreenReportClient({
     const editedIssue = issues.find((issue) => issue.id === editIssueId);
     if (!editedIssue) return;
 
-    if (isCrewDamage(editedIssue.problem_type)) {
+    if (isCrewDamage(editedIssue.problem_type) && !eventReport) {
       if (!normalizeText(editTeamName)) {
         alert("Please enter team name");
         return;
@@ -980,12 +1001,12 @@ export default function LedScreenReportClient({
       }
     }
 
-    const patch = isCrewDamage(editedIssue.problem_type)
+    const patch = isCrewDamage(editedIssue.problem_type) || eventReport
       ? {
           qty: cleanQty,
           team_name: normalizeText(editTeamName),
-          event_name: normalizeText(editEventName),
-          event_date: editEventDate || null,
+          event_name: eventReport?.event_name || normalizeText(editEventName),
+          event_date: eventReport ? eventReport.event_start_date : editEventDate || null,
           note: normalizeText(editNote) || null,
           photo_data: editPhotoList[0] || null,
           photo_data_list: editPhotoList.length > 0 ? editPhotoList : null,
@@ -998,7 +1019,7 @@ export default function LedScreenReportClient({
 
     const { data: savedIssue, error } = await supabase
       .from("led_maintenance_logs").update(patch).eq("id",editIssueId)
-      .select("id, matrix_row_id, problem_type, qty, stock_quantity, repaired_quantity, repaired_at, team_name, event_name, event_date, note, photo_data, photo_data_list, created_at, created_by").single();
+      .select("id, event_report_id, matrix_row_id, problem_type, qty, stock_quantity, repaired_quantity, repaired_at, team_name, event_name, event_date, note, photo_data, photo_data_list, created_at, created_by").single();
 
     if (error) {
       alert("Update failed");
@@ -1012,7 +1033,7 @@ export default function LedScreenReportClient({
             ...x,
             ...patch,
             ...savedIssue,
-            photo_data_list: isCrewDamage(editedIssue.problem_type)
+            photo_data_list: isCrewDamage(editedIssue.problem_type) || eventReport
               ? [...editPhotoList]
               : x.photo_data_list,
           }
@@ -1022,7 +1043,7 @@ export default function LedScreenReportClient({
     setIssues(nextIssues);
     await syncMaintenance(nextIssues);
 
-    const damagePhotosChanged = isCrewDamage(editedIssue.problem_type) &&
+    const damagePhotosChanged = (isCrewDamage(editedIssue.problem_type) || eventReport) &&
       JSON.stringify(normalizePhotoList(editedIssue.photo_data_list, editedIssue.photo_data)) !==
         JSON.stringify(editPhotoList);
     if (cleanQty !== editedIssue.qty || damagePhotosChanged) {
@@ -1036,6 +1057,7 @@ export default function LedScreenReportClient({
 
   async function markIssueRepaired() {
     if(!editable || !selectedIssue || repairBusy.current)return;
+    if(isOffline()){setRepairMessage("App is offline. Connect to confirm a repair.");return;}
     const issue=selectedIssue,remaining=ledIssueRemaining(issue);
     if(!validLedRepairQuantity(repairQty,remaining)){
       setRepairMessage(`Enter between 1 and ${remaining} whole cabinets.`);return;
@@ -1069,6 +1091,7 @@ export default function LedScreenReportClient({
 
   async function deleteIssue(issueId: string) {
     if (!editable) return;
+    if (isOffline()) { alert("App is offline. Connect to delete report issues."); return; }
 
     const ok = confirm("Delete this issue?");
     if (!ok) return;
@@ -1123,6 +1146,14 @@ export default function LedScreenReportClient({
 
   async function saveReportTestingDate(date: string) {
     if (!editable || !row) throw new Error("This report is read only.");
+    if (isOffline()) throw new Error("App is offline. Connect to save the testing date.");
+    if (eventReport) {
+      const { data, error } = await supabase.rpc("hems_set_led_event_testing_date", { p_report_id: eventReport.id, p_testing_date: date });
+      if (error) throw new Error(error.code === "23505" ? "This event already has a report on that testing date." : error.message);
+      if (data?.id !== eventReport.id) throw new Error("Testing date could not be verified. Refresh this report.");
+      setEventReport(data as LedEventReport);
+      return;
+    }
     const { error } = await supabase.rpc("hems_set_led_report_testing_date", {
       p_row_id: row.id, p_testing_date: date,
     });
@@ -1235,6 +1266,15 @@ export default function LedScreenReportClient({
 
       drawPageHeader();
 
+      if (eventReport) {
+        pdf.setFont("helvetica", "bold"); pdf.setFontSize(11); pdf.setTextColor(25, 25, 25);
+        pdf.text(fitPdfText(pdf, eventReport.event_name, contentWidth), margin, cursorY + 3);
+        pdf.setFont("helvetica", "normal"); pdf.setFontSize(8); pdf.setTextColor(90, 90, 90);
+        pdf.text(fitPdfText(pdf, `${eventReport.list_reference} | ${eventReport.location || "Location not specified"}`, contentWidth), margin, cursorY + 9);
+        pdf.text(fitPdfText(pdf, `Testing: ${ledEventDate(eventReport.testing_date)} | Sent: ${ledEventSquareMetres(eventReport.event_quantity, row.size)}`, contentWidth), margin, cursorY + 14);
+        cursorY += 20;
+      }
+
       // Equipment header card -------------------------------------------------
       const equipmentCardHeight = 42;
       ensureSpace(equipmentCardHeight);
@@ -1309,7 +1349,7 @@ export default function LedScreenReportClient({
           ? [["Cabinet", row.cabinet_model] as [string, string]]
           : []),
         ["Cabinet size", row.size || "-"],
-        ["Testing date", row.testing_date || "Not set"],
+        ["Testing date", eventReport?.testing_date || row.testing_date || "Not set"],
       ] as [string, string][];
 
       let detailY = cursorY + 16;
@@ -1340,7 +1380,11 @@ export default function LedScreenReportClient({
         color: [number, number, number];
       };
 
-      const quantityChips: PdfChip[] = [
+      const quantityChips: PdfChip[] = eventReport ? [
+        { text: `Sent: ${ledEventSquareMetres(eventReport.event_quantity, row.size)}`, fill: [243,244,246], color: [31,41,55] },
+        { text: `Reported: ${issues.reduce((total, issue) => total + clampQty(issue.qty), 0)} Cabinets`, fill: [243,244,246], color: [31,41,55] },
+        { text: `Awaiting repair: ${issues.reduce((total, issue) => total + ledIssueRemaining(issue), 0)} Cabinets`, fill: [254,249,195], color: [161,98,7] },
+      ] : [
         {
           text: `Total: ${formatQty(totalDisplay, viewMode)} ${unitSuffix(viewMode)}`,
           fill: [243, 244, 246],
@@ -1353,7 +1397,7 @@ export default function LedScreenReportClient({
         },
       ];
 
-      if (maintenanceDisplay > 0) {
+      if (!eventReport && maintenanceDisplay > 0) {
         quantityChips.push({
           text: `Maintenance: ${formatQty(maintenanceDisplay, viewMode)} ${unitSuffix(viewMode)}`,
           fill: [254, 249, 195],
@@ -1361,7 +1405,7 @@ export default function LedScreenReportClient({
         });
       }
 
-      for(const repair of repairSnapshot.rows.filter(repair=>repair.inventory_record_id===row.id)){
+      for(const repair of (eventReport ? [] : repairSnapshot.rows.filter(repair=>repair.inventory_record_id===row.id))){
         quantityChips.push({
           text:`${formatQty(toDisplayQty(repair.quantity,row.size,viewMode),viewMode)} ${unitSuffix(viewMode)} - ${repair.label.replaceAll("·","-")}`,
           fill:repair.phase==="received"?[243,232,255]:[254,249,195],
@@ -1369,7 +1413,7 @@ export default function LedScreenReportClient({
         });
       }
 
-      for (const allocation of activeAllocations) {
+      for (const allocation of (eventReport ? [] : activeAllocations)) {
         quantityChips.push({
           text: `${formatQty(
             toDisplayQty(allocation.quantity, row.size, viewMode),
@@ -1386,7 +1430,7 @@ export default function LedScreenReportClient({
         });
       }
 
-      if (existingMovementQty > 0) {
+      if (!eventReport && existingMovementQty > 0) {
         quantityChips.push({
           text: `${formatQty(
             toDisplayQty(existingMovementQty, row.size, viewMode),
@@ -1432,7 +1476,7 @@ export default function LedScreenReportClient({
       pdf.setFont("helvetica", "bold");
       pdf.setFontSize(8);
       pdf.setTextColor(55, 65, 81);
-      pdf.text("Qty", margin + 5, cursorY + 7.5);
+      pdf.text(eventReport ? "Report quantities" : "Current inventory", margin + 5, cursorY + 7.5);
 
       for (const chip of chipLayouts) {
         const chipY = cursorY + 11 + chip.row * 8;
@@ -1556,12 +1600,12 @@ export default function LedScreenReportClient({
       pdf.setFont("helvetica", "bold");
       pdf.setFontSize(9.5);
       pdf.setTextColor(185, 28, 28);
-      pdf.text("Handling Damage", margin + 9, cursorY + 7.2);
+      pdf.text(eventReport ? "Issue Details" : "Handling Damage", margin + 9, cursorY + 7.2);
       pdf.setFont("helvetica", "normal");
       pdf.setFontSize(7.5);
       pdf.setTextColor(75, 75, 75);
       pdf.text(
-        `All Damage Qty: ${crewIssues.reduce(
+        `${eventReport ? "All Reported Qty" : "All Damage Qty"}: ${(eventReport ? issues : crewIssues).reduce(
           (sum, issue) => sum + clampQty(issue.qty),
           0,
         )} Cabinets`,
@@ -1570,7 +1614,8 @@ export default function LedScreenReportClient({
       );
       cursorY += 21;
 
-      if (crewIssues.length === 0) {
+      const detailedIssues = eventReport ? issues : crewIssues;
+      if (detailedIssues.length === 0) {
         ensureSpace(16);
         pdf.setFillColor(249, 250, 251);
         pdf.setDrawColor(226, 228, 232);
@@ -1578,10 +1623,10 @@ export default function LedScreenReportClient({
         pdf.setFont("helvetica", "normal");
         pdf.setFontSize(8);
         pdf.setTextColor(160, 160, 160);
-        pdf.text("No crew-caused damage.", margin + 5, cursorY + 8.5);
+        pdf.text(eventReport ? "No issues recorded." : "No crew-caused damage.", margin + 5, cursorY + 8.5);
         cursorY += 17;
       } else {
-        for (const issue of crewIssues) {
+        for (const issue of detailedIssues) {
           const sourcePhotos = normalizePhotoList(
             issue.photo_data_list,
             issue.photo_data,
@@ -1746,6 +1791,8 @@ export default function LedScreenReportClient({
           parsedName.brand,
           parsedName.model,
           row.cabinet_model || row.size,
+          eventReport?.list_reference,
+          eventReport?.testing_date,
         ]
           .filter(Boolean)
           .join(" - "),
@@ -1788,11 +1835,11 @@ export default function LedScreenReportClient({
             />
           </label>
 
-          {isCrewDamage(selectedIssue.problem_type) ? (
+          {isCrewDamage(selectedIssue.problem_type) || eventReport ? (
             <>
               <label className="block">
                 <span className="mb-1 block text-[10px] font-medium text-gray-600">
-                  Team Name
+                  {eventReport ? "Team Name (optional)" : "Team Name"}
                 </span>
                 <input
                   value={editTeamName}
@@ -1807,6 +1854,7 @@ export default function LedScreenReportClient({
                 </span>
                 <input
                   value={editEventName}
+                  disabled={Boolean(eventReport)}
                   onChange={(event) => setEditEventName(event.target.value)}
                   className="h-10 w-full rounded-xl border border-gray-300 bg-white px-3 text-[12px] text-gray-900 outline-none focus:border-black"
                 />
@@ -1819,6 +1867,7 @@ export default function LedScreenReportClient({
                 <input
                   type="date"
                   value={editEventDate}
+                  disabled={Boolean(eventReport)}
                   onChange={(event) => setEditEventDate(event.target.value)}
                   className="h-10 w-full rounded-xl border border-gray-300 bg-white px-3 text-[12px] text-gray-900 outline-none focus:border-black"
                 />
@@ -1980,7 +2029,7 @@ export default function LedScreenReportClient({
                 const nextType = event.target.value as IssueType;
                 setIssueType(nextType);
 
-                if (!isCrewDamage(nextType)) {
+                if (!isCrewDamage(nextType) && !eventReport) {
                   setTeamName("");
                   setEventName("");
                   setEventDate("");
@@ -1991,7 +2040,7 @@ export default function LedScreenReportClient({
               }}
               className="h-10 w-full rounded-xl border border-gray-300 bg-white px-3 text-[12px] text-gray-900 outline-none focus:border-black"
             >
-              {ISSUE_OPTIONS.map((option) => (
+              {ISSUE_OPTIONS.filter(option => !eventReport || ["dead_pixels", "damaged_pixels", "ic_problem"].includes(option.value)).map((option) => (
                 <option key={option.value} value={option.value}>
                   {option.label}
                 </option>
@@ -2012,11 +2061,11 @@ export default function LedScreenReportClient({
             />
           </label>
 
-          {isCrewDamage(issueType) ? (
+          {isCrewDamage(issueType) || eventReport ? (
             <>
               <label className="block">
                 <span className="mb-1 block text-[10px] font-medium text-gray-600">
-                  Team Name
+                  {eventReport ? "Team Name (optional)" : "Team Name"}
                 </span>
                 <input
                   value={teamName}
@@ -2031,6 +2080,7 @@ export default function LedScreenReportClient({
                 </span>
                 <input
                   value={eventName}
+                  disabled={Boolean(eventReport)}
                   onChange={(event) => setEventName(event.target.value)}
                   className="h-10 w-full rounded-xl border border-gray-300 bg-white px-3 text-[12px] text-gray-900 outline-none focus:border-black"
                 />
@@ -2043,6 +2093,7 @@ export default function LedScreenReportClient({
                 <input
                   type="date"
                   value={eventDate}
+                  disabled={Boolean(eventReport)}
                   onChange={(event) => setEventDate(event.target.value)}
                   className="h-10 w-full rounded-xl border border-gray-300 bg-white px-3 text-[12px] text-gray-900 outline-none focus:border-black"
                 />
@@ -2121,13 +2172,13 @@ export default function LedScreenReportClient({
           <div className="mt-1 text-[10px] leading-relaxed text-gray-500">
             Add a manufacturing defect or handling damage report.
           </div>
-          <button
+          {canAddIssue ? <button
             type="button"
             onClick={openAddIssue}
             className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-black px-3 py-2.5 text-[11px] font-medium text-white hover:bg-gray-800"
           >
             <Plus size={14} /> Add Issue
-          </button>
+          </button> : <p className="mt-3 text-xs text-gray-500">Previous issues stay here with their repair history. Use Create Report in All Reports for new event testing.</p>}
         </div>
       )}
     </div>
@@ -2163,7 +2214,16 @@ export default function LedScreenReportClient({
       />
 
       <div className="mx-auto w-full min-w-0 space-y-3">
-        <ReportTestingDate key={row.id} values={[row.testing_date]} count={row.qty}
+        {reportsHref ? <Link href={reportsHref} className="inline-flex min-h-9 items-center rounded-xl border border-gray-300 bg-white px-3 text-xs font-semibold text-gray-700">All Reports</Link> : null}
+        {eventReport ? <section className="rounded-2xl border border-gray-200 bg-white p-4">
+          <p className="text-xs font-medium uppercase tracking-wide text-gray-500">{eventReport.list_type === "local_event" ? "Local Event" : "Dry Hire"} · {eventReport.list_reference}</p>
+          <h2 className="mt-1 break-words text-xl font-bold text-gray-900">{eventReport.event_name}</h2>
+          <p className="mt-1 text-sm text-gray-500">{eventReport.location || "Location not specified"} · {ledEventDate(eventReport.event_start_date)}{eventReport.event_end_date ? ` – ${ledEventDate(eventReport.event_end_date)}` : ""}</p>
+          <p className="mt-2 text-xs text-gray-500">Sent: {ledEventSquareMetres(eventReport.event_quantity, row.size)} ({eventReport.event_quantity} cabinets) · Report by {eventReport.created_by_name}</p>
+          <p className="mt-2 text-xs text-gray-500">Enter issue quantities by cabinet. Count each cabinet once under its main problem category.</p>
+          <p className="mt-1 text-xs text-gray-500">Receive returned equipment in its list before recording faulty cabinets.</p>
+        </section> : <p className="text-sm text-gray-500">Previous Reports — existing issues and repair history</p>}
+        <ReportTestingDate key={eventReport?.id || row.id} values={[eventReport?.testing_date || row.testing_date]} count={eventReport?.event_quantity || row.qty}
           editable={editable} onSave={saveReportTestingDate} />
         <div className="rounded-xl border border-gray-200 bg-white px-3 py-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)] sm:px-5 sm:py-6">
           <div className="flex flex-col items-stretch gap-4 sm:flex-row sm:items-start sm:justify-between">
@@ -2234,7 +2294,7 @@ export default function LedScreenReportClient({
                 Back
               </Link>
 
-              {editable ? (
+              {canAddIssue ? (
                 <button
                   type="button"
                   onClick={openAddIssue}
@@ -2249,7 +2309,7 @@ export default function LedScreenReportClient({
 
         <div className="bg-white border border-gray-200 rounded-xl px-5 py-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
           <div className="flex items-center justify-between mb-4 gap-3 flex-wrap">
-            <div className="text-[12px] font-semibold text-gray-800">Qty</div>
+            <div className="text-[12px] font-semibold text-gray-800">Current inventory</div>
 
             <div className="flex gap-1.5">
               <button
@@ -2374,6 +2434,10 @@ export default function LedScreenReportClient({
                         Saved: {new Date(log.created_at).toLocaleString()} added by{" "}
                         {log.created_by || "-"}
                       </div>
+                      {log.note ? <p className="mt-2 whitespace-pre-wrap break-words text-xs leading-5 text-gray-600">{log.note}</p> : null}
+                      {normalizePhotoList(log.photo_data_list, log.photo_data).length ? <div className="mt-2 flex flex-wrap gap-2">
+                        {normalizePhotoList(log.photo_data_list, log.photo_data).map((photo, index) => <img key={`${log.id}-${index}`} src={photo} alt={`Issue photo ${index + 1}`} loading="lazy" className="h-14 w-20 rounded-lg border border-gray-200 object-contain" />)}
+                      </div> : null}
                     </div>
                   </div>
                 </div>

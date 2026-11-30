@@ -34,6 +34,7 @@ export type MatrixListTarget = {
   displayName: string;
   blockName?: string | null;
   photoUrl?: string | null;
+  description?: string | null;
   itemType?: "unit" | "cable" | "rack" | null;
   rowLabel?: string | null;
   total: number;
@@ -412,6 +413,7 @@ export default function EquipmentListMatrixQuantityAction({
       row_id: target.recordType === "matrix_row" ? target.id : null,
       row_label: target.rowLabel || null,
       photo_url: target.photoUrl || null,
+      description: target.description || null,
     };
 
     try {

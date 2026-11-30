@@ -7,6 +7,14 @@ import { usePendingReservations } from "@/lib/usePendingReservations";
 import { withReservedStats } from "@/lib/pendingReservations";
 import InventoryRouteLoading from "@/components/InventoryRouteLoading";
 import InventoryDescriptionEditor from "@/components/InventoryDescriptionEditor";
+import InventoryPackingEditor, { InventoryPackingField } from "@/components/InventoryPackingEditor";
+import { parsePcsPerBox } from "@/lib/inventoryPacking";
+import ItemSerializationSwitch, { SerializedSwitch } from "@/components/ItemSerializationSwitch";
+import QuantityItemStockEditor from "@/components/QuantityItemStockEditor";
+import EquipmentListMatrixQuantityAction from "@/components/QuantityOnlyListAction";
+import QuantityItemMovements, { useQuantityItemMovements } from "@/components/QuantityItemMovements";
+import { isQuantityItem, itemTable, itemFieldPatch, readQuantityItems, quantityListTarget, serializationChanged, type QuantityStock } from "@/lib/itemSerialization";
+import { EQUIPMENT_LISTS_EVENT, EQUIPMENT_LIST_ITEMS_EVENT } from "@/lib/equipmentLists";
 
 import { getAppLayout } from "@/lib/appLayout";
 
@@ -28,9 +36,12 @@ type ItemRow = {
   id: string;
   name: string;
   description?: string | null;
+  pcs_per_box?: number | null;
   fixture_type?: string | null;
   photo_url: string | null;
   subcategory_id: string;
+  serialized?: boolean;
+  stock?: QuantityStock;
 };
 
 type ItemStats = {
@@ -143,7 +154,7 @@ function countByStatus(statuses: UnitStatus[]): ItemStats {
 }
 
 function cacheKeyFor(category: string, subcategory: string) {
-  return `hems:${category}:${subcategory}:serialized-items-v4`;
+  return `hems:${category}:${subcategory}:serialized-items-v6`;
 }
 
 function readItemsCache(
@@ -255,7 +266,11 @@ export default function SubcategoryClientSerialized({
   const [model, setModel] = useState("");
   const [blockName, setBlockName] = useState("");
   const [description, setDescription] = useState("");
+  const [pcsPerBox, setPcsPerBox] = useState("");
   const [qty, setQty] = useState<number>(1);
+  const [serialized, setSerialized] = useState(true);
+  const [adding, setAdding] = useState(false);
+  const addBusy = useRef(false);
   const [photo, setPhoto] = useState<string | null>(null);
   const [saveMsg, setSaveMsg] = useState("");
 
@@ -306,6 +321,7 @@ export default function SubcategoryClientSerialized({
   );
   const selectedItem =
     items.find((item) => item.id === selectedItemId) ?? null;
+  const quantityMovements = useQuantityItemMovements(items.filter(isQuantityItem).map(item => item.id));
 
   const blockOptions = useMemo(
     () =>
@@ -434,7 +450,7 @@ export default function SubcategoryClientSerialized({
     return subRes.data.id as string;
   }
 
-  async function load(forceRefresh = false) {
+  async function load(forceRefresh = false, quiet = false) {
     setErr(null);
 
     const cacheKey = cacheKeyFor(category, subcategory);
@@ -453,7 +469,7 @@ export default function SubcategoryClientSerialized({
       }
     }
 
-    setLoading(items.length === 0);
+    if (!quiet) setLoading(items.length === 0);
     await refreshData(cacheKey);
   }
   async function refreshData(cacheKey: string) {
@@ -463,13 +479,14 @@ export default function SubcategoryClientSerialized({
 
       const itemsRes = await supabase
         .from("items")
-        .select("id,name,description,fixture_type,photo_url,subcategory_id")
+        .select("id,name,description,pcs_per_box,fixture_type,photo_url,subcategory_id")
         .eq("subcategory_id", sid);
 
       if (itemsRes.error) throw itemsRes.error;
 
-      const list = sortItemsByBrand((itemsRes.data || []) as ItemRow[]);
-      const ids = list.map((x) => x.id);
+      const quantityItems = await readQuantityItems(supabase, sid);
+      const list = sortItemsByBrand([...(itemsRes.data || []), ...quantityItems] as ItemRow[]);
+      const ids = list.filter(item => !isQuantityItem(item)).map((x) => x.id);
 
       let stats: Record<string, ItemStats> = {};
 
@@ -510,6 +527,7 @@ export default function SubcategoryClientSerialized({
         }
       }
 
+      for (const item of quantityItems) if (item.stock) stats[item.id] = item.stock;
       setItems(list);
       setStatsByItem(stats);
 
@@ -528,6 +546,20 @@ export default function SubcategoryClientSerialized({
     void load(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [category, subcategory]);
+
+  const latestStockRefresh = useRef(() => { void load(true, true); });
+  latestStockRefresh.current = () => { void load(true, true); };
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const refresh = (event: Event) => {
+      if (["draft", "pending"].includes((event as CustomEvent<{status?: string}>).detail?.status || "")) return;
+      clearTimeout(timer); timer = setTimeout(() => latestStockRefresh.current(), 200);
+    };
+    window.addEventListener(EQUIPMENT_LISTS_EVENT, refresh);
+    window.addEventListener(EQUIPMENT_LIST_ITEMS_EVENT, refresh);
+    window.addEventListener("hems:maintenance-requests-change", refresh);
+    return () => { clearTimeout(timer); window.removeEventListener(EQUIPMENT_LISTS_EVENT, refresh); window.removeEventListener(EQUIPMENT_LIST_ITEMS_EVENT, refresh); window.removeEventListener("hems:maintenance-requests-change", refresh); };
+  }, []);
 
   useEffect(() => {
     function syncSidebarTarget() {
@@ -669,10 +701,12 @@ export default function SubcategoryClientSerialized({
 
   async function updateItemPhoto(itemId: string, imageUrl: string) {
     if (!editable) return;
+    const item = items.find(row => row.id === itemId);
+    if (!item) return;
 
     const { error } = await supabase
-      .from("items")
-      .update({ photo_url: imageUrl })
+      .from(itemTable(item))
+      .update(itemFieldPatch(item, { photo_url: imageUrl }))
       .eq("id", itemId);
 
     if (error) {
@@ -781,40 +815,31 @@ export default function SubcategoryClientSerialized({
   }
 
   async function onAdd() {
-    if (!editable || !subId) return;
+    if (!editable || !subId || addBusy.current) return;
 
     const nm = itemName.trim();
     if (!nm) return;
 
-    const q = Math.max(1, Number(qty) || 1);
+    const q = Number(qty);
+    if (!Number.isInteger(q) || q < 1 || q > 10000) { setErr("Enter a whole quantity between 1 and 10000."); return; }
+    let packing: number | null;
+    try { packing = parsePcsPerBox(pcsPerBox); } catch (error) { setErr((error as Error).message); return; }
     setErr(null);
+    addBusy.current = true;
+    setAdding(true);
 
     try {
-      const insItem = await supabase
-        .from("items")
-        .insert({
-          subcategory_id: subId,
-          name: nm,
-          description: description.trim() || null,
-          fixture_type: blockName.trim() || null,
-          photo_url: photo || null,
-        })
-        .select("id,name,description,fixture_type,photo_url,subcategory_id")
-        .single();
+      const insItem = await supabase.rpc("hems_create_switchable_item_with_packing", {
+        p_subcategory_id: subId, p_name: nm, p_block: blockName.trim() || null,
+        p_description: description.trim() || null, p_photo: photo || null,
+        p_quantity: q, p_serialized: serialized, p_pcs_per_box: packing,
+      });
 
       if (insItem.error) throw insItem.error;
 
       const newItem = insItem.data as ItemRow;
-
-      const unitsPayload = Array.from({ length: q }, (_, i) => ({
-        item_id: newItem.id,
-        unit_no: i + 1,
-        serial: null,
-        status: "available",
-      }));
-
-      const insUnits = await supabase.from("units").insert(unitsPayload);
-      if (insUnits.error) throw insUnits.error;
+      if (!serialized) newItem.stock = { total: q, available: q, inUse: 0, maintenance: 0, inKsa: 0 };
+      serializationChanged();
 
       const nextItems = sortItemsByBrand([...items, newItem]);
       const nextStats = {
@@ -841,6 +866,7 @@ export default function SubcategoryClientSerialized({
       setModel("");
       setBlockName("");
       setDescription("");
+      setPcsPerBox("");
       setQty(1);
       setPhoto(null);
       setImageSearch("");
@@ -854,6 +880,9 @@ export default function SubcategoryClientSerialized({
       }, 1500);
     } catch (e: any) {
       setErr(e?.message || "Add failed");
+    } finally {
+      addBusy.current = false;
+      setAdding(false);
     }
   }
 
@@ -862,10 +891,12 @@ export default function SubcategoryClientSerialized({
 
     const clean = nextName.trim();
     if (!clean) return;
+    const item = items.find(row => row.id === itemId);
+    if (!item) return;
 
     try {
       const upd = await supabase
-        .from("items")
+        .from(itemTable(item))
         .update({ name: clean })
         .eq("id", itemId);
 
@@ -921,10 +952,10 @@ export default function SubcategoryClientSerialized({
     if (clean.toLowerCase() === current.toLowerCase()) return;
 
     const { data, error } = await supabase
-      .from("items")
-      .update({ fixture_type: clean })
+      .from(itemTable(selectedItem))
+      .update(itemFieldPatch(selectedItem, { fixture_type: clean }))
       .eq("id", selectedItem.id)
-      .select("fixture_type")
+      .select(isQuantityItem(selectedItem) ? "fixture_type:block_name" : "fixture_type")
       .single();
 
     if (error) {
@@ -965,7 +996,13 @@ export default function SubcategoryClientSerialized({
     if (!editable) return;
     if (!confirm("Delete this item?")) return;
 
+    const item = items.find(row => row.id === itemId);
+    if (!item) return;
     try {
+      if (isQuantityItem(item)) {
+        const result = await supabase.rpc("hems_delete_quantity_only_item", { p_record_id: itemId });
+        if (result.error) throw result.error;
+      } else {
       const delUnits = await supabase
         .from("units")
         .delete()
@@ -975,6 +1012,8 @@ export default function SubcategoryClientSerialized({
 
       const delItem = await supabase.from("items").delete().eq("id", itemId);
       if (delItem.error) throw delItem.error;
+      }
+      serializationChanged();
 
       const nextItems = items.filter((it) => it.id !== itemId);
       const nextStats = { ...statsByItem };
@@ -1007,8 +1046,9 @@ export default function SubcategoryClientSerialized({
       inUse: 0,
       maintenance: 0,
       inKsa: 0,
-    }, reservations.index.parent("unit",it.id));
-    stats.available = Math.max(0,stats.available + reservations.index.parentAdjustment("unit",it.id));
+    }, isQuantityItem(it) ? reservations.index.quantity("matrix_model", it.id) : reservations.index.parent("unit",it.id));
+    stats.available = isQuantityItem(it) ? reservations.index.available("matrix_model", it.id, stats.available)
+      : Math.max(0,stats.available + reservations.index.parentAdjustment("unit",it.id));
 
     const detailsHref = `/inventory/${category}/${subcategory}/${it.id}`;
 
@@ -1029,8 +1069,9 @@ export default function SubcategoryClientSerialized({
           <div className="flex items-start gap-3 min-w-0 flex-[1.45]">
             <div className="min-w-0 w-full flex-1">
 <Link
-              href={detailsHref}
+              href={isQuantityItem(it) ? `/inventory/${category}/${subcategory}` : detailsHref}
               onClick={async (event) => {
+                if (isQuantityItem(it)) event.preventDefault();
                 if (getAppLayout() !== "compact") {
                   event.preventDefault();
                   if (selectedItemId === it.id) {
@@ -1065,12 +1106,14 @@ export default function SubcategoryClientSerialized({
                   </p>
                 ) : null}
 
+                {it.pcs_per_box ? <p className="mt-1 text-[9px] font-medium text-gray-500">{it.pcs_per_box} pcs / box</p> : null}
+
                 <InventoryQuantitySummary total={stats.total} available={stats.available} maintenance={stats.maintenance} inKsa={stats.inKsa} search={it.name}/>
 
                 
               </div>
             </Link>
-<div className="pl-[76px]"><MaintenanceRepairBadge itemId={it.id} /><ReservedForStock type="unit" id={it.id} parent /></div>
+<div className="pl-[76px]">{isQuantityItem(it) ? <><MaintenanceRepairBadge recordId={it.id} /><QuantityItemMovements rows={quantityMovements[it.id] || []} /></> : <MaintenanceRepairBadge itemId={it.id} />}<ReservedForStock type={isQuantityItem(it) ? "matrix_model" : "unit"} id={it.id} parent={!isQuantityItem(it)} /></div>
 </div>
           </div>
 
@@ -1079,28 +1122,28 @@ export default function SubcategoryClientSerialized({
               editable ? "right-10" : "right-2"
             }`}
           >
-            <EquipmentListAddUnitsAction
+            {isQuantityItem(it) ? <EquipmentListMatrixQuantityAction target={quantityListTarget(it)} category={category} subcategory={subcategory} compact /> : <EquipmentListAddUnitsAction
               item={it}
               category={category}
               subcategory={subcategory}
               compact
-            />
+            />}
           </div>
 
           <div className="absolute right-2 top-2 hidden items-center gap-1.5 hems-wide:flex">
-            <EquipmentListAddUnitsAction
+            {isQuantityItem(it) ? <EquipmentListMatrixQuantityAction target={quantityListTarget(it)} category={category} subcategory={subcategory} compact /> : <EquipmentListAddUnitsAction
               item={it}
               category={category}
               subcategory={subcategory}
               compact
-            />
-            <Link
+            />}
+            {!isQuantityItem(it) ? <Link
               href={detailsHref}
               onClick={(event) => event.stopPropagation()}
               className="rounded-full border border-gray-300 bg-white px-2.5 py-1 text-[9px] font-medium text-gray-700 hover:border-red-200 hover:bg-red-50 hover:text-red-700"
             >
               Report
-            </Link>
+            </Link> : null}
           </div>
 
           {editable ? (
@@ -1259,7 +1302,7 @@ export default function SubcategoryClientSerialized({
       </div>
 
       <InventoryDescriptionEditor
-        table="items"
+        table={itemTable(selectedItem)}
         recordId={selectedItem.id}
         value={selectedItem.description}
         disabled={!editable}
@@ -1268,6 +1311,15 @@ export default function SubcategoryClientSerialized({
         ))}
       />
 
+      <InventoryPackingEditor key={`${itemTable(selectedItem)}:${selectedItem.id}`}
+        recordType={isQuantityItem(selectedItem) ? "matrix_model" : "item"}
+        recordId={selectedItem.id} value={selectedItem.pcs_per_box} disabled={!editable}
+        onSaved={value => setItems(current => current.map(item => item.id === selectedItem.id ? { ...item, pcs_per_box: value } : item))} />
+
+      <ItemSerializationSwitch key={`${selectedItem.id}:${selectedItem.serialized !== false}`} item={selectedItem} disabled={!editable} onChanged={async () => {
+        setSelectedItemId(null); setMobileMenuItemId(null); await load(true, true);
+      }} />
+      {editable && isQuantityItem(selectedItem) ? <QuantityItemStockEditor key={`${selectedItem.id}:${JSON.stringify(selectedItem.stock)}`} item={selectedItem} onSaved={async () => { await load(true); }} /> : null}
       <div className="relative mt-1.5">
         <input
           value={selectedBlockDraft}
@@ -1339,12 +1391,12 @@ export default function SubcategoryClientSerialized({
       </div>
 
       <div className="grid grid-cols-1 gap-2">
-        <Link
+        {!isQuantityItem(selectedItem) ? <Link
           href={`/inventory/${category}/${subcategory}/${selectedItem.id}`}
           className="rounded-xl bg-black px-3 py-2.5 text-center text-[11px] font-medium text-white hover:opacity-90"
         >
           Open Item / Report
-        </Link>
+        </Link> : null}
         {editable ? (
           <>
             <div className="grid grid-cols-2 gap-2">
@@ -1408,6 +1460,7 @@ export default function SubcategoryClientSerialized({
         </p>
       </div>
 
+      <SerializedSwitch checked={serialized} disabled={adding} onChange={setSerialized} />
       <div className="grid grid-cols-1 gap-2">
         <input
           value={brand}
@@ -1448,6 +1501,7 @@ export default function SubcategoryClientSerialized({
           placeholder="Block Name"
           className="h-11 w-full rounded-2xl border border-gray-300 bg-white px-4 text-[12px] text-gray-900 shadow-sm outline-none focus:border-black"
         />
+        <InventoryPackingField value={pcsPerBox} onChange={setPcsPerBox} disabled={adding} />
         <input
           value={qty}
           onChange={(e) => setQty(Math.max(1, Number(e.target.value) || 1))}
@@ -1479,10 +1533,10 @@ export default function SubcategoryClientSerialized({
         <button
           type="button"
           onClick={onAdd}
-          disabled={!canAdd}
+          disabled={!canAdd || adding}
           className="h-11 w-full rounded-2xl bg-black px-4 text-[12px] font-medium text-white disabled:opacity-40"
         >
-          + Add
+          {adding ? "Adding…" : "+ Add"}
         </button>
       </div>
 

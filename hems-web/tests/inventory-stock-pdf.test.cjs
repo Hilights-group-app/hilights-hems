@@ -81,6 +81,19 @@ test('empty subcategories remain exportable and unsupported inventory types do n
  assert.equal((await db().run()).rows.length,0);await assert.rejects(db({subcategory:{type:'future_unknown'}}).run(),/not supported/);
 });
 
+test('live Lighting Fixtures type lighting loads serialized AND quantity-only stock into the PDF',async()=>{
+ const quantityOnly={id:id(2),subcategory_id:id(100),name:'Old PAR LED',block_name:'LED Washer & Pars',quantity_only:true,item_type:'unit',
+  total_qty:100,in_use_qty:10,maintenance_qty:5,in_ksa_qty:20,description:'Two\nlines',photo_data:'photo'};
+ const d=db({subcategory:{type:'lighting'},tables:{items:[item(1,{subcategory_id:id(100)})],units:[{id:id(500),item_id:id(1),status:'available'}],
+  matrix_models:[quantityOnly]},reservations:[{record_type:'matrix_model',record_id:id(2),quantity:7}]});
+ const result=await d.run();assert.equal(result.rows.length,2);
+ const row=result.rows.find(row=>row.key==='model:'+id(2));assert.ok(row);
+ assert.deepEqual(row.counts,qty({total:100,available:58,reserved:7,out:10,ksa:20,repair:5}));
+ assert.equal(row.photo.imageUrl,'photo');assert.equal(row.description,'Two\nlines');
+ assert(d.queries.some(q=>q.table==='matrix_models'&&q.filters.some(([field])=>field==='subcategory_id')));
+ assert(!d.queries.some(q=>q.table==='matrix_rows'));
+});
+
 test('stock photo loading deduplicates browser/server reads, recovers CORS failures and remains read-only',async()=>{
  const rows=Array.from({length:8},(_,i)=>({key:'row'+i,name:'Item '+i,photo})),calls=[];
  const r=await prepareStockPhotos(rows,new AbortController().signal,async(source,signal,request)=>{calls.push({source,request});return request?{dataUrl:'jpeg',width:100,height:100}:null;});

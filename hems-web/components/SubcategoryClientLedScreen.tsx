@@ -3,6 +3,8 @@ import ReservedStockBadge, { ReservationReadStatus, ReservedForStock } from "@/c
 
 import { uploadEquipmentPhoto as uploadPhoto } from "@/lib/imageUploads";
 import InventoryDescriptionEditor from "@/components/InventoryDescriptionEditor";
+import InventoryPackingEditor, { InventoryPackingField } from "@/components/InventoryPackingEditor";
+import { parsePcsPerBox } from "@/lib/inventoryPacking";
 
 import { usePendingReservations } from "@/lib/usePendingReservations";
 import InventoryRouteLoading from "@/components/InventoryRouteLoading";
@@ -55,6 +57,7 @@ type MatrixRow = {
   model_id: string;
   size: string;
   cabinet_model?: string | null;
+  pcs_per_box?: number | null;
   qty: number;
   available_qty: number;
   in_use_qty: number;
@@ -492,6 +495,7 @@ export default function SubcategoryClientLedScreen({
   const [addCabinetSize, setAddCabinetSize] = useState("");
   const [addCabinetModel, setAddCabinetModel] = useState("");
   const [addCabinetQty, setAddCabinetQty] = useState(0);
+  const [addCabinetPcsPerBox, setAddCabinetPcsPerBox] = useState("");
   const [addCabinetPhoto, setAddCabinetPhoto] = useState<string | null>(null);
   const [savingAddCabinet, setSavingAddCabinet] = useState(false);
 
@@ -711,7 +715,7 @@ export default function SubcategoryClientLedScreen({
       const { data, error } = await supabase
         .from("matrix_models")
         .select(
-          "id, category_id, subcategory_id, name, description, created_at, sort_order, matrix_rows(id, model_id, size, cabinet_model, qty, available_qty, in_use_qty, maintenance_qty, in_ksa_qty, photo_data, sort_order)"
+          "id, category_id, subcategory_id, name, description, created_at, sort_order, matrix_rows(id, model_id, size, cabinet_model, pcs_per_box, qty, available_qty, in_use_qty, maintenance_qty, in_ksa_qty, photo_data, sort_order)"
         )
         .eq("subcategory_id", subId)
         .order("sort_order", { ascending: true, nullsFirst: false })
@@ -738,7 +742,7 @@ export default function SubcategoryClientLedScreen({
             const rres = await supabase
               .from("matrix_rows")
               .select(
-                "id, model_id, size, cabinet_model, qty, available_qty, in_use_qty, maintenance_qty, in_ksa_qty, photo_data, sort_order"
+                "id, model_id, size, cabinet_model, pcs_per_box, qty, available_qty, in_use_qty, maintenance_qty, in_ksa_qty, photo_data, sort_order"
               )
               .eq("model_id", m.id);
 
@@ -1271,6 +1275,7 @@ export default function SubcategoryClientLedScreen({
     setAddCabinetSize("");
     setAddCabinetModel("");
     setAddCabinetQty(0);
+    setAddCabinetPcsPerBox("");
     setAddCabinetPhoto(null);
     setSavingAddCabinet(false);
   }
@@ -1280,6 +1285,7 @@ export default function SubcategoryClientLedScreen({
     setAddCabinetSize("");
     setAddCabinetModel("");
     setAddCabinetQty(0);
+    setAddCabinetPcsPerBox("");
     setAddCabinetPhoto(null);
     setSavingAddCabinet(false);
     setAddCabinetPhotoMenuOpen(false);
@@ -1296,6 +1302,9 @@ export default function SubcategoryClientLedScreen({
     if (!cabinetModel) return alert("Please enter cabinet model");
     if (total <= 0) return alert("Please enter qty");
 
+    let packing: number | null;
+    try { packing = parsePcsPerBox(addCabinetPcsPerBox); } catch (error) { alert((error as Error).message); return; }
+
     setSavingAddCabinet(true);
 
     const { data, error } = await supabase
@@ -1304,6 +1313,7 @@ export default function SubcategoryClientLedScreen({
         model_id: addingModelId,
         size,
         cabinet_model: cabinetModel,
+        pcs_per_box: packing,
         qty: total,
         available_qty: total,
         in_use_qty: 0,
@@ -1313,7 +1323,7 @@ export default function SubcategoryClientLedScreen({
         sort_order:
           models.find((m) => m.id === addingModelId)?.matrix_rows?.length ?? 0,
       })
-      .select("id, model_id, size, cabinet_model, qty, available_qty, in_use_qty, maintenance_qty, in_ksa_qty, photo_data, sort_order")
+      .select("id, model_id, size, cabinet_model, pcs_per_box, qty, available_qty, in_use_qty, maintenance_qty, in_ksa_qty, photo_data, sort_order")
       .single();
 
     if (error || !data) {
@@ -1712,6 +1722,15 @@ export default function SubcategoryClientLedScreen({
             model.id === selectedModel.id ? { ...model, description: nextDescription } : model
           ))}
         />
+        {(selectedModel.matrix_rows ?? []).map(row => (
+          <fieldset key={row.id} className="min-w-0">
+            <legend className="mt-2 text-[10px] font-semibold text-gray-600">{[row.cabinet_model, row.size].filter(Boolean).join(" · ")}</legend>
+            <InventoryPackingEditor recordType="matrix_row" recordId={row.id}
+              value={row.pcs_per_box} disabled={!editable}
+              onSaved={value => setModels(current => current.map(model => ({ ...model, matrix_rows: model.matrix_rows?.map(cabinet =>
+                cabinet.id === row.id ? { ...cabinet, pcs_per_box: value } : cabinet) })))} />
+          </fieldset>
+        ))}
       </div>
 
       {editable ? (
@@ -1807,6 +1826,11 @@ export default function SubcategoryClientLedScreen({
           }}
           className="h-9 w-full rounded-xl border border-gray-300 bg-white px-3 text-[10px] text-gray-900 outline-none focus:border-black disabled:bg-gray-50"
         />
+
+        <InventoryPackingEditor key={selectedCabinetInfo.row.id} recordType="matrix_row"
+          recordId={selectedCabinetInfo.row.id} value={selectedCabinetInfo.row.pcs_per_box} disabled={!editable}
+          onSaved={value => setModels(current => current.map(model => ({ ...model, matrix_rows: model.matrix_rows?.map(row =>
+            row.id === selectedCabinetInfo.row.id ? { ...row, pcs_per_box: value } : row) })))} />
 
         <div className="grid grid-cols-3 gap-2">
           <label className="text-[8px] font-semibold text-gray-500">
@@ -2507,6 +2531,8 @@ export default function SubcategoryClientLedScreen({
                 className="h-11 w-full rounded-2xl border border-gray-300 bg-white px-4 text-[12px] text-gray-900 shadow-sm outline-none transition focus:border-black focus:ring-1 focus:ring-black"
               />
 
+              <InventoryPackingField value={addCabinetPcsPerBox} onChange={setAddCabinetPcsPerBox} disabled={savingAddCabinet} />
+
               <div id="led-add-cabinet-photo-menu" className="relative">
                 <button
                   type="button"
@@ -2861,6 +2887,7 @@ function LedCabinetInventoryItem({
               <p className="mt-1 break-words text-[8px] leading-4 text-gray-500 hems-wide:text-[9px]">
                 {[row.cabinet_model,row.size].filter(Boolean).join(" · ")}
               </p>
+              {row.pcs_per_box ? <p className="mt-1 text-[9px] font-medium text-gray-500">{row.pcs_per_box} pcs / box</p> : null}
             <InventoryQuantitySummary total={toSqm(row.qty,row.size)} available={toSqm(available,row.size)}
               maintenance={toSqm(clampQty(row.maintenance_qty),row.size)} inKsa={toSqm(row.in_ksa_qty,row.size)}
               search={searchName} unit="sqm"/>

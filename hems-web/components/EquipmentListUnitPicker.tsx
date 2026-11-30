@@ -4,6 +4,7 @@ import { canAppendDispatchedList } from "@/lib/equipmentLists";
 import { refreshPendingReservations, usePendingReservations } from "@/lib/usePendingReservations";
 import { ReservationReadStatus } from "@/components/ReservedStockBadge";
 import { canManageEquipmentLists } from "@/lib/authStore";
+import { sortByFixtureId } from "@/lib/equipmentListOrder";
 
 import { Check, Loader2, PackagePlus, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -122,7 +123,7 @@ export default function EquipmentListUnitPicker({
         setError("Could not load the available units.");
         setUnits([]);
       } else {
-        setUnits((unitsResult.data ?? []) as UnitRow[]);
+        setUnits(sortByFixtureId((unitsResult.data ?? []) as UnitRow[]));
       }
 
       if (existingResult.error) {

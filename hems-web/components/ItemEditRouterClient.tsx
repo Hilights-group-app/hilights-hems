@@ -2,6 +2,8 @@
 
 import InventoryRouteLoading from "@/components/InventoryRouteLoading";
 import { useEffect, useState } from "react";
+import Link from "next/link";
+import { createClient } from "@/lib/supabase/client";
 import type { SubcategoryType } from "@/lib/catalogStore";
 import { getSubcategoryType } from "@/lib/subcategoryRegistry";
 
@@ -19,7 +21,7 @@ export default function ItemEditRouterClient({
   itemId: string;
 }) {
   const routeKey = `${category}:${subcategory}:${itemId}`;
-  const [resolvedRoute, setResolvedRoute] = useState<{ key: string; type: SubcategoryType } | null>(null);
+  const [resolvedRoute, setResolvedRoute] = useState<{ key: string; type: SubcategoryType; quantityOnly: boolean } | null>(null);
   const [error, setError] = useState<{ key: string; message: string } | null>(null);
   const [attempt, setAttempt] = useState(0);
 
@@ -29,9 +31,16 @@ export default function ItemEditRouterClient({
     async function resolveReportType() {
       try {
         const type = await getSubcategoryType(category, subcategory);
+        let quantityOnly = false;
+        if (type === "fixture_units" || type === "lighting" || type === "lens_units") {
+          const result = await createClient().from("matrix_models").select("id")
+            .eq("id", itemId).eq("quantity_only", true).maybeSingle();
+          if (result.error) throw result.error;
+          quantityOnly = Boolean(result.data);
+        }
         if (!cancelled) {
           setError(null);
-          setResolvedRoute({ key: routeKey, type });
+          setResolvedRoute({ key: routeKey, type, quantityOnly });
         }
       } catch {
         if (!cancelled) setError({ key: routeKey, message: "The report could not be loaded. Please retry." });
@@ -42,7 +51,7 @@ export default function ItemEditRouterClient({
     return () => {
       cancelled = true;
     };
-  }, [category, subcategory, routeKey, attempt]);
+  }, [category, subcategory, itemId, routeKey, attempt]);
 
   if (error?.key === routeKey) {
     return <div role="alert" className="rounded-xl border border-gray-200 bg-white p-4 text-sm text-gray-600">
@@ -52,6 +61,11 @@ export default function ItemEditRouterClient({
   }
   if (resolvedRoute?.key !== routeKey) return <InventoryRouteLoading />;
   const type = resolvedRoute.type;
+  if (resolvedRoute.quantityOnly) return <div className="rounded-2xl border border-gray-200 bg-white p-5">
+    <h1 className="text-sm font-semibold text-gray-900">Quantity-only item</h1>
+    <p className="mt-2 text-sm text-gray-600">This item is not serialized and has no report page.</p>
+    <Link className="mt-4 inline-block rounded-xl bg-black px-4 py-2 text-sm text-white" href={`/inventory/${category}/${subcategory}`}>Back to Inventory</Link>
+  </div>;
 
   if (type === "chain_hoist_units") {
     return (
