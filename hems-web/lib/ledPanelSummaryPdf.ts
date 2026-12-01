@@ -46,44 +46,79 @@ export async function makeLedPanelSummaryPdf(workspace: LedSummaryWorkspace, sig
   if (signal.aborted) throw new Error("PDF cancelled.");
   if (logo) { const scale = Math.min(43 / logo.width, 12 / logo.height); pdf.addImage(logo.data, "JPEG", 14, 10, logo.width * scale, logo.height * scale); }
   else { pdf.setFont("helvetica", "bold"); pdf.setFontSize(12); pdf.setTextColor(195, 30, 42); pdf.text("HILIGHTS GROUP", 14, 18); }
-  pdf.setTextColor(30, 35, 43); pdf.setFont("helvetica", "bold"); pdf.setFontSize(10); pdf.text(report.list_reference, 196, 15, { align: "right" });
-  pdf.setFont("helvetica", "normal"); pdf.setFontSize(8); pdf.text("LED TEST REPORT", 196, 21, { align: "right" });
-  pdf.setDrawColor(225, 227, 230); pdf.line(14, 27, 196, 27);
+  pdf.setTextColor(195, 30, 42); pdf.setFont("helvetica", "bold"); pdf.setFontSize(12); pdf.text("LED TEST REPORT", 196, 15, { align: "right" });
+  pdf.setTextColor(40, 45, 55); pdf.setFontSize(9); pdf.text(report.list_reference, 196, 22, { align: "right" });
+  pdf.setDrawColor(218, 221, 226); pdf.line(14, 27, 196, 27);
+  pdf.setDrawColor(195, 30, 42); pdf.setLineWidth(.7); pdf.line(14, 27, 36, 27); pdf.setLineWidth(.2);
   type Options = NonNullable<Parameters<typeof autoTable>[1]>;
   let y = 32;
   const table = (options: Options) => {
-    autoTable(pdf, { startY: y, theme: "plain", margin: { top: 15, bottom: 17, left: 14, right: 14 },
-      styles: { font: "helvetica", fontSize: 8, textColor: [40, 45, 55], cellPadding: 3, overflow: "linebreak", lineColor: [233, 235, 238], lineWidth: { bottom: .15 } },
-      headStyles: { fillColor: [243, 244, 246], textColor: [70, 80, 95], fontStyle: "bold" }, rowPageBreak: "avoid", ...options });
-    y = (pdf as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 7;
+    autoTable(pdf, { startY: y, theme: "plain", margin: { top: 32, bottom: 19, left: 14, right: 14 },
+      styles: { font: "helvetica", fontSize: 8.2, textColor: [40, 45, 55], cellPadding: 1.8, overflow: "linebreak", lineColor: [233, 235, 238], lineWidth: { bottom: .15 } },
+      headStyles: { fillColor: [235, 237, 240], textColor: [65, 73, 85], fontStyle: "bold" }, rowPageBreak: "avoid", ...options });
+    y = (pdf as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 3;
   };
+  const dryHire = report.list_type === "dry_hire";
   table({ body: [
-    [{ content: "Report", styles: { fontSize: 13, fontStyle: "bold" } }],
-    [{ content: `${report.list_type === "dry_hire" ? "Dry Hire" : "Local Event"} | ${report.list_reference}`, styles: { fontSize: 8 } }],
-    [{ content: ascii(`${report.list_type === "dry_hire" ? "Company name" : "Event name"}: ${report.event_name}`), styles: { fontSize: 8, fontStyle: "bold" } }],
-    ...(report.list_type !== "dry_hire" && report.location ? [[{ content: ascii(`Location: ${report.location}`), styles: { fontSize: 7 } }]] : []),
-    [{ content: ascii(`${report.list_type === "dry_hire" ? "Pickup Date" : "Setup Date"}: ${ledEventDate(report.event_start_date)} | ${report.list_type === "dry_hire" ? "Return Date" : "Dismantling Date"}: ${ledEventDate(report.event_end_date)}`), styles: { fontSize: 7, textColor: [100, 110, 125] } }],
-    [{ content: `Testing date: ${ledEventDate(report.testing_date)} | Created by: ${report.created_by_name}`, styles: { fontSize: 7, textColor: [100, 110, 125] } }],
-    [{ content: ascii(`Model: ${workspace.row.model_name} | ${workspace.row.cabinet_model} | ${workspace.row.size}`), styles: { fontSize: 7 } }],
-  ] });
+    [{ content: ascii(`${dryHire ? "Company name" : "Event name"}: ${report.event_name}`), styles: { fontSize: 10.5, fontStyle: "bold" } }, { content: dryHire ? "Dry Hire" : "Local Event", styles: { halign: "right", fontStyle: "bold", textColor: [195, 30, 42] } }],
+    ...(!dryHire && report.location ? [[{ content: ascii(`Location: ${report.location}`), colSpan: 2 }]] : []),
+    [{ content: ascii(`Created by: ${report.created_by_name}`), colSpan: 2, styles: { fontSize: 7.5, textColor: [100, 108, 120] } }],
+  ], styles: { font: "helvetica", fontSize: 8.2, cellPadding: { top: 0, bottom: 2, left: 0, right: 0 }, overflow: "linebreak", textColor: [40, 45, 55], lineWidth: 0 }, columnStyles: { 1: { cellWidth: 30 } } });
+  table({ head: [[dryHire ? "Pickup Date" : "Setup Date", dryHire ? "Return Date" : "Dismantling Date", "Testing date"]],
+    body: [[ascii(ledEventDate(report.event_start_date)), ascii(ledEventDate(report.event_end_date)), ascii(ledEventDate(report.testing_date))]],
+    headStyles: { fillColor: [255, 255, 255], textColor: [100, 108, 120], fontStyle: "normal", fontSize: 7.5 }, bodyStyles: { fontStyle: "bold" },
+    columnStyles: { 0: { cellWidth: 182 / 3 }, 1: { cellWidth: 182 / 3 }, 2: { cellWidth: 182 / 3 } } });
+  table({ body: [[{ content: ascii(`Model: ${workspace.row.model_name}\n${workspace.row.cabinet_model} | ${workspace.row.size}`), styles: { fillColor: [235, 237, 240], fontStyle: "bold", cellPadding: 2.2 } }]] });
   table({ head: [["Total Qty", "Affected Panels"]],
     body: [[display(report.event_quantity), totals.faulty === null ? "Not confirmed" : display(totals.faulty)]],
-    styles: { font: "helvetica", fontSize: 9, cellPadding: 3, fontStyle: "bold" },
-    columnStyles: { 0: { textColor: [35, 40, 50] }, 1: { textColor: [160, 90, 10] } } });
-  table({ head: [["Issue details (may overlap)", "Count"]], body: LED_FAULT_FIELDS.map(field => [field.label, String(counts[field.key])]), columnStyles: { 1: { cellWidth: 28, halign: "right" } } });
-  table({ body: [[{ content: "Issue counts may overlap. Only the unique affected-panel total affects Maintenance. Flight Case Damage alone does not reserve LED panels.", styles: { fontSize: 7, textColor: [110, 110, 110] } }],
+    styles: { font: "helvetica", fontSize: 9, cellPadding: 2, fontStyle: "bold" },
+    headStyles: { fillColor: [255, 255, 255], textColor: [90, 98, 110], fontSize: 8, fontStyle: "normal" },
+    columnStyles: { 0: { cellWidth: 91, textColor: [35, 40, 50] }, 1: { cellWidth: 91, textColor: [160, 90, 10] } } });
+  const issues = LED_FAULT_FIELDS.filter(field => counts[field.key] > 0);
+  if (issues.length) table({ head: [["Issue details (may overlap)", { content: "Count", styles: { halign: "right" } }]], body: issues.map(field => [field.label, String(counts[field.key])]), columnStyles: { 1: { cellWidth: 28, halign: "right" } } });
+  table({ body: [[{ content: "Issue counts may overlap. Maintenance uses the unique Affected Panels total.", styles: { fontSize: 7, textColor: [110, 110, 110], cellPadding: { top: 0, bottom: 1, left: 0, right: 0 }, lineWidth: 0 } }],
     ...(report.summary_note ? [[{ content: report.summary_note, styles: { fontSize: 8 } }]] : [])] });
   if (workspace.repairs.length) table({ head: [["Repair / Tested", "Quantity", "User / date", "Notes"]], body: workspace.repairs.map(item => [item.action === "tested" ? "Tested" : "Repaired", display(item.quantity), `${item.actor_name}\n${ledActionDate(item.created_at)}`, item.note || "-"]), columnStyles: { 1: { textColor: [0, 130, 65] } } });
-  if (workspace.previous_issues.length) table({ head: [["Previous issue details (preserved)", "Original quantity", "Notes"]], body: workspace.previous_issues.map(issue => [issue.problem_type.replace(/_/g, " "), String(issue.qty), issue.note || "-"]) });
-  for (const [at, url] of paths.entries()) {
-    const photo = loaded.get(url); if (!photo) continue;
-    const scale = Math.min(100 / photo.width, 70 / photo.height), w = photo.width * scale, h = photo.height * scale;
-    if (y + h + 10 > 278) { pdf.addPage(); y = 18; }
-    pdf.setFont("helvetica", "normal"); pdf.setFontSize(8); pdf.setTextColor(90, 95, 110); pdf.text(`Report photo ${at + 1}`, 14, y);
-    pdf.addImage(photo.data, "JPEG", 14, y + 3, w, h, undefined, "FAST"); y += h + 12;
+  const previousIssues = workspace.previous_issues.filter(issue => issue.qty > 0);
+  if (previousIssues.length) table({ head: [["Previous issue details (preserved)", "Original quantity", "Notes"]], body: previousIssues.map(issue => [issue.problem_type.replace(/_/g, " "), String(issue.qty), issue.note || "-"]) });
+  const photos = paths.flatMap((url, at) => { const photo = loaded.get(url); return photo ? [{ photo, number: at + 1 }] : []; });
+  if (photos.length) {
+    const columns = 3, gap = 4, cardWidth = (182 - gap * (columns - 1)) / columns, cardHeight = 43, photoHeight = 35;
+    const galleryHeading = (continued: boolean) => {
+      pdf.setFont("helvetica", "bold"); pdf.setFontSize(8.5); pdf.setTextColor(55, 63, 75);
+      pdf.text(continued ? "Report photos (continued)" : "Report photos", 14, y + 3);
+      pdf.setFont("helvetica", "normal"); pdf.setFontSize(7.5); pdf.setTextColor(105, 112, 123);
+      pdf.text(`${photos.length} photos`, 196, y + 3, { align: "right" }); y += 7;
+    };
+    // Reserve a complete grid row, so captions/images never split or spill into the footer.
+    if (y + 7 + cardHeight > 278) { pdf.addPage(); y = 32; }
+    galleryHeading(false);
+    for (let start = 0; start < photos.length; start += columns) {
+      if (y + cardHeight > 278) { pdf.addPage(); y = 32; galleryHeading(true); }
+      for (const [column, { photo, number }] of photos.slice(start, start + columns).entries()) {
+        const x = 14 + column * (cardWidth + gap), scale = Math.min((cardWidth - 4) / photo.width, photoHeight / photo.height);
+        const w = photo.width * scale, h = photo.height * scale;
+        pdf.setDrawColor(225, 228, 232); pdf.setLineWidth(.2); pdf.roundedRect(x, y, cardWidth, cardHeight, 1, 1, "S");
+        pdf.addImage(photo.data, "JPEG", x + (cardWidth - w) / 2, y + 2 + (photoHeight - h) / 2, w, h, undefined, "FAST");
+        pdf.setFont("helvetica", "normal"); pdf.setFontSize(7); pdf.setTextColor(100, 108, 120);
+        pdf.text(`Photo ${number}`, x + cardWidth / 2, y + cardHeight - 2, { align: "center" });
+      }
+      y += cardHeight + gap;
+    }
   }
   const pages = pdf.getNumberOfPages();
-  for (let page = 1; page <= pages; page++) { pdf.setPage(page); pdf.setDrawColor(225, 227, 230); pdf.line(14, 285, 196, 285); pdf.setFontSize(6.5); pdf.setFont("helvetica", "normal"); pdf.setTextColor(120, 125, 135); pdf.text(`${report.list_reference} | Page ${page} of ${pages}`, 14, 290); pdf.text("Hilights Group | Equipment Management System", 196, 290, { align: "right" }); }
+  for (let page = 1; page <= pages; page++) {
+    pdf.setPage(page);
+    if (page > 1) {
+      pdf.setFont("helvetica", "bold"); pdf.setFontSize(8); pdf.setTextColor(195, 30, 42); pdf.text("LED TEST REPORT", 14, 15);
+      pdf.setTextColor(55, 63, 75); pdf.text(report.list_reference, 196, 15, { align: "right" });
+      pdf.setFont("helvetica", "normal"); pdf.setFontSize(7);
+      const model = ascii(`${workspace.row.model_name} | ${workspace.row.cabinet_model} | ${workspace.row.size}`);
+      const lines: string[] = pdf.splitTextToSize(model, 182); pdf.text(lines.slice(0, 2), 14, 20);
+      pdf.setDrawColor(225, 227, 230); pdf.line(14, 27, 196, 27);
+    }
+    pdf.setDrawColor(225, 227, 230); pdf.line(14, 285, 196, 285); pdf.setFontSize(6.5); pdf.setFont("helvetica", "normal"); pdf.setTextColor(120, 125, 135); pdf.text(`${report.list_reference} | Page ${page} of ${pages}`, 14, 290); pdf.text("Hilights Group | Equipment Management System", 196, 290, { align: "right" });
+  }
   const fileName = `${report.list_reference}-LED-report-${report.testing_date}.pdf`;
   return { pdf, fileName, missingPhotos };
 }
