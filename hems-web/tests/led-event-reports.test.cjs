@@ -148,6 +148,42 @@ test('Dry Hire report groups show company name and pickup/return dates, never lo
   assert.match(content, /Company name: Eventum/); assert.match(content, /Pickup Date:/); assert.match(content, /22 Nov 2026/); assert.match(content, /Return Date:/); assert.match(content, /24 Nov 2026/);
   assert.doesNotMatch(content, /Location|DO NOT SHOW/);
 });
+test('Option 1 applies scoped red accents and medium-gray headings without enlarging report text', async () => {
+  const app = hub(); app.render(); await tick(); const tree = app.render();
+  assert.equal(tree.props['data-led-report-list-style'], 'option-1');
+  const header = nodes(tree, n => n.props?.['data-led-event-list-header'])[0]; assert.match(header.props.className, /border-t-2 border-t-\[#c51b27\]/); assert.match(header.props.className, /bg-white/);
+  assert.match(nodes(header, n => n.type === 'h1')[0].props.className, /text-base/);
+  for (const group of nodes(tree, n => n.props?.['data-led-event-group'])) {
+    assert.match(group.props.className, /border-l-\[3px\] border-l-\[#c51b27\]/);
+    const heading = nodes(group, n => n.props?.['data-led-event-group-heading'])[0]; assert.match(heading.props.className, /bg-gray-200/);
+    assert.match(nodes(heading, n => n.type === 'h2')[0].props.className, /text-sm/);
+  }
+  for (const action of nodes(tree, n => n.props?.['data-led-open-report'])) { assert.match(action.props.className, /bg-\[#c51b27\]/); assert.match(action.props.className, /text-white/); assert.match(action.props.className, /focus-visible:ring-2/); }
+  const tools = nodes(tree, n => n.props?.['data-led-event-create-tools'])[0]; assert.match(nodes(tools, n => n.type === 'h2')[0].props.className, /bg-gray-200/);
+  const create = nodes(tools, n => n.type === 'button')[0]; assert.equal(create.props.disabled, true); assert.match(create.props.className, /disabled:bg-gray-400/);
+  const previous = nodes(tree, n => n.props?.['data-led-previous-reports'])[0]; assert.match(nodes(previous, n => n.type === 'h2')[0].props.className, /bg-gray-200/); assert.match(nodeText(previous), /3\s+existing issues and their repair history/);
+  app.render(); assert.equal(app.calls.length, 2); assert.equal(app.calls.filter(c => c.name === 'hems_create_led_event_report').length, 0);
+});
+test('Created by and Total Qty are distinct metadata fields: opposite ends on desktop and stacked on phones', async () => {
+  for (const [size, quantity, display] of [['500x500', 80, '20 sqm'], ['500x1000', 85, '42.5 sqm'], ['unknown', 7, '7 cabinets']]) {
+    const name = 'bechir kammoun', data = { row: { id: 'cabinet', model_name: 'Absen', size }, reports: [report(1, { event_quantity: quantity, created_by_name: name })], legacy_issue_count: 0 };
+    const app = hub({ workspace: data }); app.render(); await tick(); const tree = app.render(), row = nodes(tree, n => n.props?.['data-led-event-report-row'])[0];
+    const meta = nodes(row, n => n.props?.['data-led-event-report-meta'])[0], author = nodes(meta, n => n.props?.['data-led-report-created-by'])[0], total = nodes(meta, n => n.props?.['data-led-report-total-qty'])[0];
+    assert.deepEqual(nodes(meta, n => n.type === 'p'), [author, total]); assert.equal(nodeText(author).replace(/\s+/g, ' ').trim(), 'Created by '+name); assert.equal(nodeText(total).replace(/\s+/g, ' ').trim(), 'Total Qty: '+display);
+    assert.doesNotMatch(nodeText(author), /Total Qty|·/); assert.doesNotMatch(nodeText(total), /Created by/);
+    assert.match(meta.props.className, /flex-col/); assert.match(meta.props.className, /sm:flex-row/); assert.match(meta.props.className, /sm:justify-between/); assert.match(meta.props.className, /sm:gap-x-8/);
+    assert.match(author.props.className, /min-w-0 break-words/); assert.match(total.props.className, /sm:ml-auto/);
+    assert.match(row.props.className, /flex-col/); assert.match(row.props.className, /sm:flex-row/);
+    const link = nodes(row, n => n.type === 'Link' && nodes(n, x => x === meta).length)[0]; assert.ok(link); link.props.onClick(); assert.equal(app.render().type, 'PanelSummary');
+  }
+});
+test('long author names stay wrapped in their own field and empty reports keep the existing empty state', async () => {
+  const name = 'Long author name '.repeat(12), data = { row: { id: 'cabinet', model_name: 'Absen', size: '500x500' }, reports: [report(1, { created_by_name: name })], legacy_issue_count: 0 };
+  const app = hub({ workspace: data }); app.render(); await tick(); const tree = app.render();
+  const author = nodes(tree, n => n.props?.['data-led-report-created-by'])[0]; assert.equal(nodeText(author).replace(/\s+/g, ' ').trim(), 'Created by '+name.trim()); assert.match(author.props.className, /break-words/);
+  assert.equal(nodes(tree, n => n.props?.['data-led-report-total-qty']).length, 1);
+  const empty = hub({ workspace: { ...data, reports: [] } }); empty.render(); await tick(); assert.match(nodeText(empty.render()), /No event reports yet/); assert.equal(nodes(empty.render(), n => n.props?.['data-led-event-group']).length, 0);
+});
 test('Repaired is a separate report-list action, never nested inside the open-report link', async () => {
   const data = { row: { id: 'cabinet', model_name: 'Absen', size: '500x500' }, reports: [report(1, { stock_mode: 'panel_summary', summary_revision: 1, faulty_cabinets: 8, remaining_quantity: 6, issue_count: 2 })], legacy_issue_count: 0 };
   const app = hub({ workspace: data }); app.render(); await tick(); const tree = app.render(), row = nodes(tree, n => n.props?.['data-led-event-report-row'])[0];
