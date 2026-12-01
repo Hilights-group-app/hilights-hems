@@ -323,7 +323,7 @@ export default function LedPanelSummaryReportClient({ category, subcategory, row
     </section>
     {notice ? <p role="status" className="mx-4 mt-3 rounded-lg bg-green-50 p-2.5 text-xs text-green-800">{notice}</p> : null}
     {error ? <p role="alert" className="mx-4 mt-3 rounded-lg bg-red-50 p-2.5 text-xs text-red-700">{error}</p> : null}
-    {workspace.external_repair_quantity > 0 ? <p className="mx-4 mt-3 rounded-lg bg-amber-50 p-2.5 text-xs leading-5 text-amber-800">This cabinet type has an active external repair. Complete Received / Tested before changing affected-panel stock. Issue details can still be edited with the same affected total.</p> : null}
+    {workspace.external_repair_quantity > 0 && workspace.external_repair_isolated !== true ? <p className="mx-4 mt-3 rounded-lg bg-amber-50 p-2.5 text-xs leading-5 text-amber-800">This report may include panels assigned to external repair. Complete Received / Tested before changing its affected total. Issue details can still be edited with the same affected total.</p> : null}
     {workspace.conversion_blocked ? <section className="border-b border-gray-100 p-4 text-xs text-amber-900">
       <h2 className="font-semibold">Previous report with repair history</h2>
       <p className="mt-2 leading-5">Its unique panels cannot be inferred from overlapping issues. This report and all stock/history have been kept unchanged.</p>

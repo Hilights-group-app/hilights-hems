@@ -334,6 +334,14 @@ test('repair stays disabled for unsaved report changes or an un-added issue edit
   button(tree, 'Clear').props.onClick(); tree = app.render(); assert.equal(nodes(tree, n => n.type === 'RepairAction')[0].props.disabled, false);
   nodes(tree, n => n.type === 'textarea')[0].props.onChange({ target: { value: 'Unsaved note' } }); tree = app.render(); assert.equal(nodes(tree, n => n.type === 'RepairAction')[0].props.disabled, true); assert.match(text(tree), /Save Report or clear unsaved edits/);
 });
+test('server-isolated new reports do not show the obsolete row-wide external repair blocker', async () => {
+  const data = workspace(); data.external_repair_quantity = 8; data.external_repair_isolated = true; data.local_repair_quantity = 0;
+  const app = panel({ workspace: data }); app.render(); await tick(); let tree = app.render();
+  assert.doesNotMatch(text(tree), /Complete Received \/ Tested before changing/); assert.equal(button(tree, 'Save Report').props.disabled, false);
+  nodes(tree, n => n.type === 'input' && n.props.type === 'number')[0].props.onChange({ target: { value: '1' } });
+  tree = app.render(); nodes(tree, n => n.props?.['data-led-report-editor'])[0].props.onSubmit({ preventDefault() {} }); await tick();
+  assert.equal(app.calls.find(c => c.name === 'hems_save_led_panel_summary').args.p_faulty_cabinets, 4);
+});
 test('in-flight repair locks Save/upload/details immediately and unlocks after confirmation', async () => {
   const data = workspace(); data.report.summary_revision = 1; data.report.faulty_cabinets = 4; data.ledger = { id: 'ledger', stock_quantity: 4, repaired_quantity: 0 };
   const app = panel({ workspace: data }); app.render(); await tick(); let tree = app.render(), action = nodes(tree, n => n.type === 'RepairAction')[0]; const oldForm = nodes(tree, n => n.props?.['data-led-report-editor'])[0];

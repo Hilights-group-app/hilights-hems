@@ -7,7 +7,7 @@ import { createClient } from "@/lib/supabase/client";
 import { canEditReportForRoute, getUserId } from "@/lib/authStore";
 import { isOffline, offlineStore } from "@/lib/offline";
 import { ledCabinetArea, ledEventSquareMetres } from "@/lib/ledEventReports";
-import { faultyCabinetsFromInput, type LedSummaryWorkspace } from "@/lib/ledPanelSummary";
+import { faultyCabinetsFromInput, localLedRepairCapacity, type LedSummaryWorkspace } from "@/lib/ledPanelSummary";
 
 type Props = {
   category: string; subcategory: string; rowId: string; reportId: string;
@@ -96,11 +96,13 @@ export default function LedReportRepairAction({ category, subcategory, rowId, re
     setError("");
     try {
       if (isOffline()) throw new Error("App is offline. Connect to record repaired panels.");
-      if (workspace.external_repair_quantity > 0) throw new Error("Complete Received / Tested for the active external repair first.");
+      const localCapacity = localLedRepairCapacity(workspace);
+      if (workspace.external_repair_quantity > 0 && localCapacity <= 0) throw new Error("Complete Received / Tested for panels assigned to external repair. This report has no confirmed local repair quantity.");
       if (!quantity.trim()) throw new Error("Enter the repaired quantity.");
       const cabinets = faultyCabinetsFromInput(quantity, ledCabinetArea(workspace.row.size), Number.MAX_SAFE_INTEGER);
       const expected = Math.max(0, workspace.ledger.stock_quantity || 0);
       if (cabinets <= 0 || cabinets > expected) throw new Error("Repaired quantity must be positive and cannot exceed the remaining affected panels.");
+      if (cabinets > localCapacity) throw new Error("Repaired quantity exceeds this report's local repair capacity. External repair stock must stay in Maintenance.");
       busy.current = true; setSaving(true); activity.current?.(true);
       const result = await supabase.rpc("hems_repair_led_issue", { p_issue_id: workspace.ledger.id, p_quantity: cabinets, p_expected_remaining: expected, p_note: note });
       if (result.error) throw result.error;
@@ -122,8 +124,9 @@ export default function LedReportRepairAction({ category, subcategory, rowId, re
   if (!editable) return null;
   const area = workspace ? ledCabinetArea(workspace.row.size) : null;
   const available = Math.max(0, workspace?.ledger?.stock_quantity || 0);
+  const localCapacity = workspace ? localLedRepairCapacity(workspace) : 0;
   const display = (value: number) => ledEventSquareMetres(value, workspace?.row.size || "");
-  const blocked = disabled || !workspace || loading || saving || available <= 0 || workspace.external_repair_quantity > 0;
+  const blocked = disabled || !workspace || loading || saving || localCapacity <= 0;
   return <div className="relative min-w-0" data-led-report-repair-action>
     <button ref={button} type="button" onClick={openDialog} disabled={disabled || saving || remaining <= 0}
       className={"inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-green-200 bg-green-50 px-3 text-xs font-medium text-green-700 hover:bg-green-100 disabled:cursor-default disabled:opacity-50 " + (fullWidth ? "w-full" : "")}>
@@ -139,10 +142,10 @@ export default function LedReportRepairAction({ category, subcategory, rowId, re
         {loading ? <p role="status" className="py-5 text-xs text-gray-500">Loading current quantities...</p> : null}
         {workspace ? <><p className="mt-1 break-words text-xs text-gray-500">{workspace.report.event_name} · {workspace.report.list_reference}</p>
           <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 rounded-lg bg-gray-50 p-2.5 text-xs text-gray-600"><p>Remaining: <strong>{display(available)}</strong></p><p>Already repaired: <strong className="text-green-700">{display(workspace.ledger?.repaired_quantity || 0)}</strong></p></div>
-          {workspace.external_repair_quantity > 0 ? <p className="mt-3 text-xs leading-5 text-amber-700">Complete Received / Tested for the active external repair before recording a local repair.</p> : null}
+          {workspace.external_repair_quantity > 0 ? <p className="mt-3 text-xs leading-5 text-amber-700">{localCapacity > 0 ? "Older external repairs stay separate. Only this report's repaired panels return to Available." : "Complete Received / Tested for panels assigned to external repair before recording a local repair."}</p> : null}
           {available <= 0 ? <p className="mt-3 text-xs text-green-700">No affected panels remain to repair.</p> : null}
           <label className="mt-4 block text-xs font-medium text-gray-600">Repaired quantity ({area ? "sqm" : "cabinets"})
-            <input type="number" autoFocus required min={area || 1} max={area ? Number((available * area).toFixed(4)) : available} step={area || 1} value={quantity} disabled={blocked} onChange={event => setQuantity(event.target.value)}
+            <input type="number" autoFocus required min={area || 1} max={area ? Number((localCapacity * area).toFixed(4)) : localCapacity} step={area || 1} value={quantity} disabled={blocked} onChange={event => setQuantity(event.target.value)}
               className="mt-1 h-10 w-full rounded-lg border border-gray-300 px-3 text-base text-gray-900 outline-none focus:border-black sm:text-[13px]" />
           </label><p className="mt-1 text-[11px] text-gray-500">{area ? `1 cabinet = ${Number(area.toFixed(4))} sqm` : "Use whole cabinets."}</p>
           <label className="mt-3 block text-xs font-medium text-gray-600">Repair note

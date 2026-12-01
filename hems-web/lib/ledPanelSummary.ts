@@ -23,6 +23,7 @@ export type LedSummaryWorkspace = {
   repairs: { id: string; issue_id: string; quantity: number; released_quantity: number; action: string; note: string; actor_name: string; created_at: string }[];
   changes: { id: string; before_state: { stock_mode: string }; after_state: { faulty_cabinets: number; reserved: number }; actor_name: string; created_at: string }[];
   conversion_blocked: boolean; external_repair_quantity: number;
+  external_repair_isolated?: boolean; local_repair_quantity?: number;
 };
 export function ledActionDate(timestamp: string) {
   const instant = new Date(timestamp);
@@ -52,4 +53,13 @@ export function summaryTotals(workspace: LedSummaryWorkspace) {
   const remaining = workspace.report.stock_mode === "panel_summary" ? Math.max(0, workspace.ledger?.stock_quantity || 0)
     : workspace.previous_issues.reduce((total, issue) => total + Math.max(0, issue.stock_quantity), 0);
   return { faulty, remaining, repaired: workspace.ledger?.repaired_quantity || 0 };
+}
+/** Trust server-derived scope/capacity; old deployments fail closed for mixed repair stock. */
+export function localLedRepairCapacity(workspace: LedSummaryWorkspace): number {
+  const remaining = Math.max(0, workspace.ledger?.stock_quantity || 0);
+  if (workspace.local_repair_quantity !== undefined) {
+    const capacity = workspace.local_repair_quantity;
+    return Number.isSafeInteger(capacity) && capacity >= 0 ? Math.min(remaining, capacity) : 0;
+  }
+  return workspace.external_repair_quantity > 0 ? 0 : remaining;
 }

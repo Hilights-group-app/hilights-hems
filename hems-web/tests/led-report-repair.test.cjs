@@ -108,6 +108,27 @@ test('external repair requires Received / Tested and never releases the same sto
   const data = workspace(); data.external_repair_quantity = 2; const app = action({ workspace: data }); await open(app);
   const tree = enter(app, '0.5'); assert.equal(findButton(tree, 'Confirm Repaired').props.disabled, true); submit(tree); await tick(); assert.equal(app.calls.length, 1); assert.match(text(app.render()), /Complete Received \/ Tested/);
 });
+test('independent report can repair its own stock while eight older external cabinets remain open', async () => {
+  const data = workspace(); data.external_repair_quantity = 8; data.external_repair_isolated = true; data.local_repair_quantity = 8;
+  const app = action({ workspace: data }); await open(app); const tree = enter(app, '0.5', 'New report panels repaired');
+  assert.equal(findButton(tree, 'Confirm Repaired').props.disabled, false); assert.match(text(tree), /Older external repairs stay separate/);
+  submit(tree); await tick(); assert.equal(app.calls.filter(c => c.name === 'hems_repair_led_issue').length, 1);
+  assert.deepEqual(app.notifications, [['report-1', 6]]);
+});
+test('server local repair capacity limits quantities independently of remaining/external totals', async () => {
+  const data = workspace(); data.external_repair_quantity = 8; data.local_repair_quantity = 1;
+  const app = action({ workspace: data }); await open(app); let tree = enter(app, '0.5');
+  assert.equal(nodes(tree, n => n.type === 'input' && n.props.type === 'number')[0].props.max, .25);
+  submit(tree); await tick(); assert.equal(app.calls.length, 1); assert.match(text(app.render()), /local repair capacity/);
+  submit(enter(app, '.25')); await tick(); assert.equal(app.calls.filter(c => c.name === 'hems_repair_led_issue').length, 1);
+});
+test('missing or invalid server capacity remains fail-closed when external repair is active', async () => {
+  for (const capacity of [undefined, -1, 1.5, '8', null]) {
+    const data = workspace(); data.external_repair_quantity = 8; data.local_repair_quantity = capacity;
+    const app = action({ workspace: data }); const tree = await open(app); assert.equal(findButton(tree, 'Confirm Repaired').props.disabled, true);
+    submit(enter(app, '.25')); await tick(); assert.equal(app.calls.filter(c => c.name === 'hems_repair_led_issue').length, 0);
+  }
+});
 test('stale repair errors are surfaced without mutation retry; explicit refresh reloads canonical quantities', async () => {
   const app = action({ writeResult: { error: { message: 'Repair quantity changed. Refresh and try again.' } } }); await open(app); submit(enter(app, '0.5')); await tick();
   assert.match(text(app.render()), /Repair quantity changed/); app.render(); assert.equal(app.calls.length, 2); assert.equal(app.notifications.length, 0);
