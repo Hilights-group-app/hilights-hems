@@ -70,6 +70,14 @@ test('a burst of list/item events coalesces to one refreshed aggregate',async()=
  for(let i=0;i<20;i++)s.events.dispatchEvent(new Event('hems:equipment-list-items-change'));
  assert.equal(s.calls(),1);await s.timers();assert.equal(s.calls(),2);assert.equal(s.state().ready,true);
 });
+test('shared list feed refreshes reservation labels through one aggregate request',async()=>{
+ const s=store();s.respond({data:[],error:null});s.subscribe(()=>{});await flush();
+ s.respond({data:{version:1,rows:[],period:{start:'2026-12-02',end:'2026-12-02'},labels:{rows:[{record_type:'matrix_row',record_id:'led',parent_id:'model',list_id:'future-hire',list_type:'dry_hire',label:'Eventum',quantity:40,start_date:'2026-12-07',end_date:'2026-12-12'}],hidden:[]}},error:null});
+ for(let i=0;i<20;i++)s.events.dispatchEvent(new Event('hems:equipment-list-feed-change'));
+ await s.timers();assert.equal(s.calls(),2);assert.equal(s.state().ready,true);
+ assert.equal(s.state().labels.details('matrix_row','led')[0].label,'Eventum');
+ assert.equal(s.state().index.quantity('matrix_row','led'),0,'future badge does not reserve today');
+});
 test('auth owner changes cannot expose the previous owner reservation snapshot',async()=>{
  const s=store();s.respond({data:[row('private')],error:null});s.subscribe(()=>{});await flush();
  s.owner('bob');assert.equal(s.state().rows.length,0);assert.equal(s.state().ready,false);

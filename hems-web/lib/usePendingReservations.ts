@@ -37,7 +37,8 @@ function readSelection(){
 function install(){
   if(installed||typeof window==="undefined")return;
   installed=true;readSelection();
-  for(const name of ["hems:equipment-lists-change","hems:equipment-list-items-change","hems:pending-reservations-change"])
+  // Reuse the shared authenticated feed; do not create a channel per badge.
+  for(const name of ["hems:equipment-lists-change","hems:equipment-list-items-change","hems:pending-reservations-change","hems:equipment-list-feed-change"])
     window.addEventListener(name,invalidatePendingReservations);
   window.addEventListener(ACTIVE_EQUIPMENT_LIST_EVENT,readSelection);
   window.addEventListener("storage",event=>{

@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 import { createClient as createServerSupabase } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 
-type UserRole = "admin" | "warehouse_manager" | "viewer" | "head";
+type UserRole = "admin" | "warehouse_manager" | "viewer" | "head" | "project_manager";
 type Department = "" | "lighting" | "video" | "rigging";
 
 async function requireAdmin() {
@@ -94,7 +94,7 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ error: "Full name is required." }, { status: 400 });
     }
 
-    if (!["admin", "warehouse_manager", "viewer", "head"].includes(role)) {
+    if (!["admin", "warehouse_manager", "viewer", "head", "project_manager"].includes(role)) {
       return NextResponse.json({ error: "Invalid role." }, { status: 400 });
     }
 

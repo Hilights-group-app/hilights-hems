@@ -131,7 +131,7 @@ function dock(options = {}) {
     '@/lib/inventoryPickingMode': { ...pickingApi, setInventoryPickingMode: value => pickingChanges.push(value) },
     '@/lib/workspaceStartup': { readWorkingDraft() { throw new Error('Unexpected network read'); } },
     '@/lib/supabase/client': { createClient: () => ({}), readBrowserSession() { throw new Error('Unexpected auth read'); } },
-    '@/lib/authStore': { canManageEquipmentLists: () => false }, '@/lib/equipmentLists': listApi,
+    '@/lib/authStore': { canManageEquipmentLists: () => false, canCreateEquipmentLists: () => true }, '@/lib/equipmentLists': listApi,
   }).default;
   const tree = Component();
   return { ...b, state, pickingChanges, tree, html: tree ? renderToStaticMarkup(tree) : '' };

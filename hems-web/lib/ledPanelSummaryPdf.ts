@@ -1,4 +1,4 @@
-import { ledEventDate, ledEventSquareMetres } from "./ledEventReports";
+import { ledEventSquareMetres, ledReportTypeLabel, ledReportTitleLabel, ledReportDateFields } from "./ledEventReports";
 import { LED_FAULT_FIELDS, faultCounts, previousFaultCounts, summaryTotals, ledActionDate, type LedSummaryWorkspace } from "./ledPanelSummary";
 
 type PdfPhoto = { data: string; width: number; height: number };
@@ -58,16 +58,16 @@ export async function makeLedPanelSummaryPdf(workspace: LedSummaryWorkspace, sig
       headStyles: { fillColor: [235, 237, 240], textColor: [65, 73, 85], fontStyle: "bold" }, rowPageBreak: "avoid", ...options });
     y = (pdf as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 3;
   };
-  const dryHire = report.list_type === "dry_hire";
   table({ body: [
-    [{ content: ascii(`${dryHire ? "Company name" : "Event name"}: ${report.event_name}`), styles: { fontSize: 10.5, fontStyle: "bold" } }, { content: dryHire ? "Dry Hire" : "Local Event", styles: { halign: "right", fontStyle: "bold", textColor: [195, 30, 42] } }],
-    ...(!dryHire && report.location ? [[{ content: ascii(`Location: ${report.location}`), colSpan: 2 }]] : []),
+    [{ content: ascii(`${ledReportTitleLabel(report.list_type)} ${report.event_name}`), styles: { fontSize: 10.5, fontStyle: "bold" } }, { content: ledReportTypeLabel(report.list_type), styles: { halign: "right", fontStyle: "bold", textColor: [195, 30, 42] } }],
+    ...(report.list_type === "local_event" && report.location ? [[{ content: ascii(`Location: ${report.location}`), colSpan: 2 }]] : []),
     [{ content: ascii(`Created by: ${report.created_by_name}`), colSpan: 2, styles: { fontSize: 7.5, textColor: [100, 108, 120] } }],
-  ], styles: { font: "helvetica", fontSize: 8.2, cellPadding: { top: 0, bottom: 2, left: 0, right: 0 }, overflow: "linebreak", textColor: [40, 45, 55], lineWidth: 0 }, columnStyles: { 1: { cellWidth: 30 } } });
-  table({ head: [[dryHire ? "Pickup Date" : "Setup Date", dryHire ? "Return Date" : "Dismantling Date", "Testing date"]],
-    body: [[ascii(ledEventDate(report.event_start_date)), ascii(ledEventDate(report.event_end_date)), ascii(ledEventDate(report.testing_date))]],
+  ], styles: { font: "helvetica", fontSize: 8.2, cellPadding: { top: 0, bottom: 2, left: 0, right: 0 }, overflow: "linebreak", textColor: [40, 45, 55], lineWidth: 0 }, columnStyles: { 1: { cellWidth: 42 } } });
+  const dates = ledReportDateFields(report);
+  table({ head: [dates.map(field => field.label.replace(/:$/, ""))],
+    body: [dates.map(field => ascii(field.value))],
     headStyles: { fillColor: [255, 255, 255], textColor: [100, 108, 120], fontStyle: "normal", fontSize: 7.5 }, bodyStyles: { fontStyle: "bold" },
-    columnStyles: { 0: { cellWidth: 182 / 3 }, 1: { cellWidth: 182 / 3 }, 2: { cellWidth: 182 / 3 } } });
+    columnStyles: Object.fromEntries(dates.map((_, index) => [index, { cellWidth: 182 / dates.length }])) });
   table({ body: [[{ content: ascii(`Model: ${workspace.row.model_name}\n${workspace.row.cabinet_model} | ${workspace.row.size}`), styles: { fillColor: [235, 237, 240], fontStyle: "bold", cellPadding: 2.2 } }]] });
   table({ head: [["Total Qty", "Affected Panels"]],
     body: [[display(report.event_quantity), totals.faulty === null ? "Not confirmed" : display(totals.faulty)]],

@@ -105,6 +105,14 @@ test('Local Event report keeps event/location and setup/dismantling dates instea
   assert.deepEqual(nodes(details, n => n.type === 'dt').map(text), ['Event name:', 'Location:', 'Setup Date:', 'Dismantling Date:', 'Testing date:']);
   assert.match(text(details), /DWTC Book Fair/); assert.match(text(details), /Dubai Hall 1/);
 });
+for (const [type, label] of [['warehouse_inspection', 'Warehouse Inspection'], ['handling_damage', 'Handling Damage'], ['transport_damage', 'Transport Damage']]) test(`${label} detail header uses its exact type, manual title and testing date without event/dry-hire dates`, async () => {
+  const data = workspace(); Object.assign(data.report, { list_type: type, list_reference: 'LR-2026-123456789ABC', equipment_list_id: null, event_name: 'AIM', location: 'DO NOT SHOW', event_start_date: null, event_end_date: null });
+  const app = panel({ workspace: data }); app.render(); await tick(); const tree = app.render(), header = nodes(tree, n => n.props?.['data-led-compact-report-header'])[0];
+  assert.match(text(header), new RegExp(label)); assert.match(text(header), /LR-2026-123456789ABC/); assert.match(text(header), /Report title:/); assert.match(text(header), /AIM/);
+  assert.doesNotMatch(text(header), /Company name|Event name|DO NOT SHOW|Pickup|Return Date|Setup|Dismantling/);
+  const dates = nodes(header, n => n.props?.['data-led-report-dates'])[0]; assert.match(dates.props.className, /grid-cols-1/); assert.deepEqual(nodes(dates, n => n.type === 'dt').map(text), ['Testing date:']);
+  assert.equal(nodes(tree, n => n.type === 'RepairAction').length, 1);
+});
 test('header has back icon, a larger title on its own line, a grey divider then model bar and issue list', async () => {
   const app = panel(); app.render(); await tick(); const tree = app.render(), header = nodes(tree, n => n.props?.['data-led-compact-report-header'])[0];
   assert.ok(header); const title = nodes(header, n => n.type === 'h1')[0]; assert.match(title.props.className, /text-xl/); assert.doesNotMatch(title.props.className, /text-2xl/);

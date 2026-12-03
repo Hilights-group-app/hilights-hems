@@ -5,7 +5,7 @@ import { createClient, readBrowserSession } from "@/lib/supabase/client";
 import type { AuthChangeEvent, Session } from "@supabase/supabase-js";
 import { createBrowserId } from "@/lib/browserId";
 import { EQUIPMENT_LISTS_EVENT } from "@/lib/equipmentLists";
-import { createRefreshQueue, MAINTENANCE_ALERTS_EVENT, NOTIFICATION_FEED_EVENT } from "@/lib/workspaceRefresh";
+import { createRefreshQueue, EQUIPMENT_LIST_FEED_EVENT, MAINTENANCE_ALERTS_EVENT, NOTIFICATION_FEED_EVENT } from "@/lib/workspaceRefresh";
 
 export type ActionNotification = {
   id: string; kind: "approval" | "testing"; title: string; message: string; href: string; created_at: string;
@@ -60,7 +60,10 @@ export default function ActionNotificationsProvider({children}:{children:ReactNo
       let subscribedBefore=false;
       channel=supabase.channel(`action-inbox:${owner}:${createBrowserId()}`)
         .on("postgres_changes",{event:"*",schema:"public",table:"equipment_lists"},()=>{
-          if(!disposed && owner===channelOwner)schedule();
+          if(!disposed && owner===channelOwner){
+            schedule();
+            window.dispatchEvent(new Event(EQUIPMENT_LIST_FEED_EVENT));
+          }
         })
         .on("postgres_changes",{event:"*",schema:"public",table:"maintenance_requests"},()=>{
           if(disposed || owner!==channelOwner)return;
@@ -79,6 +82,7 @@ export default function ActionNotificationsProvider({children}:{children:ReactNo
           if(disposed || owner!==channelOwner || status!=="SUBSCRIBED")return;
           if(subscribedBefore){
             schedule();
+            window.dispatchEvent(new Event(EQUIPMENT_LIST_FEED_EVENT));
             window.dispatchEvent(new Event(NOTIFICATION_FEED_EVENT));
             window.dispatchEvent(new Event(MAINTENANCE_ALERTS_EVENT));
           }

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { getUserName } from "@/lib/authStore";
 import NavigationFeedbackLink from "@/components/NavigationFeedbackLink";
+import { CalendarDays } from "lucide-react";
 
 export default function HomePage() {
   const [mounted, setMounted] = useState(false);
@@ -43,7 +44,13 @@ export default function HomePage() {
             >
               Go to Inventory
             </NavigationFeedbackLink>
-
+            <NavigationFeedbackLink
+              href="/events"
+              loadingLabel="Opening Event Schedule..."
+              className="inline-flex items-center justify-center rounded-full border border-red-200 bg-red-50 px-4 py-3 text-center text-sm font-medium text-red-700 transition-all hover:bg-red-100 active:scale-[0.98]"
+            >
+              <span className="inline-flex items-center gap-2"><CalendarDays size={17} aria-hidden="true" />Event Schedule</span>
+            </NavigationFeedbackLink>
           </div>
         </div>
       </div>

@@ -6,7 +6,7 @@ import SettingsFrame from "@/components/SettingsFrame";
 import styles from "@/components/SettingsStyles.module.css";
 import { useEffect, useRef, useState } from "react";
 
-type UserRole = "admin" | "warehouse_manager" | "viewer" | "head";
+type UserRole = "admin" | "warehouse_manager" | "viewer" | "head" | "project_manager";
 type Department = "" | "lighting" | "video" | "rigging";
 
 type ManagedUser = {
@@ -42,6 +42,7 @@ function roleLabel(role: UserRole, department?: Department | "") {
   if (role === "admin") return "Admin";
   if (role === "warehouse_manager") return "Warehouse Manager";
   if (role === "viewer") return "Viewer";
+  if (role === "project_manager") return "Project Manager";
   if (role === "head") {
     if (department === "lighting") return "Head of Lighting";
     if (department === "video") return "Head of Video";
@@ -352,6 +353,7 @@ export default function AccountManagementClient() {
                 <option value="admin">Admin</option>
                 <option value="warehouse_manager">Warehouse Manager</option>
                 <option value="viewer">Viewer</option>
+                <option value="project_manager">Project Manager</option>
                 <option value="head">Head</option>
               </select>
             </div>
@@ -496,6 +498,7 @@ export default function AccountManagementClient() {
                       <option value="admin">Admin</option>
                       <option value="warehouse_manager">Warehouse Manager</option>
                       <option value="viewer">Viewer</option>
+                      <option value="project_manager">Project Manager</option>
                       <option value="head">Head</option>
                     </select>
                   </div>

@@ -289,3 +289,17 @@ html[data-hems-layout="desktop"] {
   [data-hems-padded-block="projectors"] { --hems-block-padding: 1.5rem; }
   [data-hems-padded-block="ledscreen"] { --hems-block-padding: 1rem; }
 }
+
+/* Event Schedule only: compact app bar. Other routes keep their search,
+   touch targets and sticky inventory header spacing. */
+[data-hems-topbar][data-hems-schedule="true"] [data-hems-header-row] { min-height: 40px; padding-top: 3px; padding-bottom: 3px; }
+[data-hems-topbar][data-hems-schedule="true"] [data-hems-header-row] > div:last-child { margin-left: auto; }
+[data-hems-workspace][data-hems-schedule="true"] [data-hems-main] { padding: 5px; min-height: 0; }
+html[data-hems-layout="compact"] [data-hems-topbar][data-hems-schedule="true"] [data-hems-header-row] { display: flex; gap: 6px; padding: 3px 8px; min-height: 48px; }
+html[data-hems-layout="compact"] [data-hems-workspace][data-hems-schedule="true"] {
+  --schedule-bottom-space: 0px;
+  height: calc(100dvh - var(--hems-topbar-height, 48px) - var(--schedule-bottom-space));
+  min-height: 0; align-items: stretch; overflow: hidden;
+}
+html[data-hems-layout="compact"]:has([data-hems-dock]) [data-hems-workspace][data-hems-schedule="true"] { --schedule-bottom-space: calc(52px + max(8px, env(safe-area-inset-bottom))); }
+html[data-hems-layout="compact"] [data-hems-workspace][data-hems-schedule="true"] [data-hems-main] { height: 100%; padding: 4px; overflow-y: auto; }

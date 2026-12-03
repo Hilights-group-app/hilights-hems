@@ -10,7 +10,7 @@ import { isOffline, offlineStore } from "@/lib/offline";
 import { createBrowserId } from "@/lib/browserId";
 import { uploadEquipmentPhoto } from "@/lib/imageUploads";
 import { useAppLayout } from "@/lib/useAppLayout";
-import { ledCabinetArea, ledEventDate, ledEventSquareMetres } from "@/lib/ledEventReports";
+import { ledCabinetArea, ledEventSquareMetres, isStandaloneLedReportType, ledReportTypeLabel, ledReportTitleLabel, ledReportDateFields } from "@/lib/ledEventReports";
 import { LED_FAULT_FIELDS, LED_REPORT_MAX_PHOTOS, faultCounts, faultyCabinetsFromInput, previousFaultCounts, summaryTotals, ledActionDate,
   type LedFaultCounts, type LedFaultKey, type LedSummaryWorkspace } from "@/lib/ledPanelSummary";
 import LedScreenReportClient from "@/components/LedScreenReportClient";
@@ -291,19 +291,17 @@ export default function LedPanelSummaryReportClient({ category, subcategory, row
         </div>
       </div>
       <h1 className="mt-1 text-xl font-semibold leading-7 text-gray-900">Report</h1>
-      <p className="mt-0.5 break-words text-[13px] font-bold text-gray-800" data-led-report-reference>{report.list_type === "dry_hire" ? "Dry Hire" : "Local Event"} · {report.list_reference}</p>
+      <p className="mt-0.5 break-words text-[13px] font-bold text-gray-800" data-led-report-reference>{ledReportTypeLabel(report.list_type)} · {report.list_reference}</p>
       <div className="mt-3 text-xs leading-5" data-led-report-header-details>
         <dl className="space-y-1">
-          {[{ label: report.list_type === "dry_hire" ? "Company name:" : "Event name:", value: report.event_name },
-            ...(report.list_type !== "dry_hire" && report.location ? [{ label: "Location:", value: report.location }] : [])].map((field, index) =>
+          {[{ label: ledReportTitleLabel(report.list_type), value: report.event_name },
+            ...(report.list_type === "local_event" && report.location ? [{ label: "Location:", value: report.location }] : [])].map((field, index) =>
             <div key={field.label} className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-2">
               <dt className="text-gray-500">{field.label}</dt><dd className={"break-words text-gray-800 " + (index === 0 ? "font-semibold" : "font-normal")}>{field.value}</dd>
             </div>)}
         </dl>
-        <dl className="mt-3 grid grid-cols-3 divide-x divide-gray-200 rounded-xl bg-gray-50 py-2.5" data-led-report-dates>
-          {[{ label: report.list_type === "dry_hire" ? "Pickup Date:" : "Setup Date:", value: ledEventDate(report.event_start_date) },
-            { label: report.list_type === "dry_hire" ? "Return Date:" : "Dismantling Date:", value: ledEventDate(report.event_end_date) },
-            { label: "Testing date:", value: ledEventDate(report.testing_date) }].map(field =>
+        <dl className={`mt-3 grid ${isStandaloneLedReportType(report.list_type) ? "grid-cols-1" : "grid-cols-3"} divide-x divide-gray-200 rounded-xl bg-gray-50 py-2.5`} data-led-report-dates>
+          {ledReportDateFields(report).map(field =>
             <div key={field.label} className="flex min-w-0 flex-col justify-between gap-1 px-2 sm:px-3">
               <dt className="break-words text-[10px] leading-4 text-gray-500 sm:text-[11px]">{field.label}</dt>
               <dd className="break-words text-xs font-semibold leading-5 text-gray-900">{field.value}</dd>

@@ -14,6 +14,7 @@ export default function AppShellClient({
 }) {
   const pathname = usePathname();
   const isLoginPage = pathname === "/login";
+  const isEventSchedule = pathname === "/events";
   const desktopLayout = useAppLayout() === "desktop";
 
   if (isLoginPage) {
@@ -25,18 +26,18 @@ export default function AppShellClient({
   }
 
   return (
-    <div data-hems-workspace className="flex w-full items-start border-t border-gray-300 bg-white hems-desktop:items-stretch hems-desktop:overflow-hidden">
+    <div data-hems-workspace data-hems-schedule={isEventSchedule?"true":undefined} className="flex w-full items-start border-t border-gray-300 bg-white hems-desktop:items-stretch hems-desktop:overflow-hidden">
       <aside className="hidden w-[clamp(180px,20vw,280px)] shrink-0 overflow-y-auto border-r border-gray-300 bg-white hems-desktop:block">
-        {desktopLayout ? <EquipmentListsSidebar /> : null}
+        {isEventSchedule ? <div id="event-schedule-left" /> : desktopLayout ? <EquipmentListsSidebar /> : null}
       </aside>
 
-      <main data-hems-main className="min-h-screen min-w-0 flex-1 px-2 py-2 hems-desktop:h-full hems-desktop:min-h-0 hems-desktop:overflow-y-auto hems-desktop:bg-white hems-desktop:[&>*]:!bg-white">
+      <main data-hems-main className={`${isEventSchedule?"flex min-h-0 flex-col":"min-h-screen"} min-w-0 flex-1 px-2 py-2 hems-desktop:h-full hems-desktop:min-h-0 hems-desktop:overflow-y-auto hems-desktop:bg-white hems-desktop:[&>*]:!bg-white`}>
         <MaintenanceRequestBanner />
         {children}
       </main>
 
       <aside className="hidden w-[clamp(180px,20vw,280px)] shrink-0 overflow-y-auto border-l border-gray-300 bg-white hems-desktop:block">
-        {desktopLayout ? <HomeRightSidebar /> : null}
+        {isEventSchedule ? <div id="event-schedule-right" /> : desktopLayout ? <HomeRightSidebar /> : null}
       </aside>
     </div>
   );

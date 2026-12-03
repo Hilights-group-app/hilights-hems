@@ -11,7 +11,7 @@ import { Boxes, ChevronRight, ClipboardList, House, Check } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AuthChangeEvent, Session } from "@supabase/supabase-js";
 import { createClient, readBrowserSession } from "@/lib/supabase/client";
-import { canManageEquipmentLists } from "@/lib/authStore";
+import { canManageEquipmentLists, canCreateEquipmentLists } from "@/lib/authStore";
 import {
   ACTIVE_EQUIPMENT_LIST_EVENT, ACTIVE_EQUIPMENT_LIST_KEY,
   EQUIPMENT_LISTS_EVENT, EQUIPMENT_LIST_ITEMS_EVENT,
@@ -117,7 +117,7 @@ export default function MobileDraftDock() {
         firstRead = false;
         if (listResult.error) return; // Keep the last good view on a transient failure.
         const next = listResult.data as EquipmentList | null;
-        if (!canEditWorkingEquipmentList(next, session.user.id, canManageEquipmentLists())) {
+        if (!canCreateEquipmentLists() || !canEditWorkingEquipmentList(next, session.user.id, canManageEquipmentLists())) {
           setList(null); setLines(null); return;
         }
         setList(next);

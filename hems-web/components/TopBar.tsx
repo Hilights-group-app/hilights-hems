@@ -809,6 +809,7 @@ if (!notifCache) {
     if (profile.role === "admin") return "Admin";
     if (profile.role === "warehouse_manager") return "Warehouse Manager";
     if (profile.role === "viewer") return "Viewer";
+    if (profile.role === "project_manager") return "Project Manager";
     if (profile.role === "head") {
       if (profile.department === "lighting") return "Head of Lighting";
       if (profile.department === "video") return "Head of Video";
@@ -833,7 +834,7 @@ if (!notifCache) {
 
   return (
     <>
-      <header ref={topbarRef} data-hems-topbar className="bg-white shadow-sm">
+      <header ref={topbarRef} data-hems-topbar data-hems-schedule={pathname==="/events"?"true":undefined} className="bg-white shadow-sm">
         <div data-hems-header-row className="flex w-full items-center gap-2 px-2 py-2 hems-wide:px-4">
           <div className="flex shrink-0 items-center gap-2">
             {showPrivateNav ? (
@@ -864,7 +865,7 @@ if (!notifCache) {
             </span>
           </div>
 
-          {showPrivateNav ? (
+          {showPrivateNav && pathname!=="/events" ? (
             <div
               ref={searchRef}
               data-hems-search

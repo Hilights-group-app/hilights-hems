@@ -8,17 +8,20 @@ import { CalendarDays, ChevronDown, FileText, Plus, RefreshCw, X } from "lucide-
 import { createClient } from "@/lib/supabase/client";
 import { canEditReportForRoute, getUserId } from "@/lib/authStore";
 import { isOffline, offlineStore } from "@/lib/offline";
+import { createBrowserId } from "@/lib/browserId";
 import { dubaiTestingDate, groupLedEventReports, ledEventDate, ledEventSquareMetres, ledReportHref,
-  type LedEventReport, type LedReportEventOption, type LedReportWorkspace } from "@/lib/ledEventReports";
+  LED_REPORT_TYPES, isStandaloneLedReportType, ledCabinetArea, ledReportTypeLabel, ledTestedCabinetsFromInput,
+  type LedEventReport, type LedReportType, type LedReportEventOption, type LedReportWorkspace } from "@/lib/ledEventReports";
 import LedScreenReportClient from "@/components/LedScreenReportClient";
 import LedPanelSummaryReportClient from "@/components/LedPanelSummaryReportClient";
 import LedReportCabinetPhoto from "@/components/LedReportCabinetPhoto";
 import LedReportRepairAction from "@/components/LedReportRepairAction";
 
-const failureMessage = (error: unknown) => {
+const failureMessage = (error: unknown, standalone = false) => {
   const failure = error as { code?: string; message?: string };
-  return failure?.code === "PGRST202" ? "Run led-event-reports.sql in Supabase first, then refresh this page." : failure?.message || "LED reports could not be loaded.";
+  return failure?.code === "PGRST202" ? `Run ${standalone ? "led-report-standalone-types.sql" : "led-event-reports.sql"} in Supabase first, then refresh this page.` : failure?.message || "LED reports could not be loaded.";
 };
+const reportQuantityLabel = (type: LedReportType) => type === "local_event" ? "Total Qty Sent to Event" : type === "dry_hire" ? "Total Qty Sent" : "Total Qty Tested";
 
 export default function LedEventReportsClient({ category, subcategory, rowId, initialReportId = null }: {
   category: string; subcategory: string; rowId: string; initialReportId?: string | null;
@@ -34,12 +37,14 @@ export default function LedEventReportsClient({ category, subcategory, rowId, in
   const [options, setOptions] = useState<LedReportEventOption[]>([]), [optionsError, setOptionsError] = useState("");
   const [optionsLoading, setOptionsLoading] = useState(false);
   const [refreshRevision, setRefreshRevision] = useState(0);
-  const [listType, setListType] = useState("all"), [chosenListId, setChosenListId] = useState("");
+  const [listType, setListType] = useState<LedReportType>("local_event"), [chosenListId, setChosenListId] = useState("");
+  const [reportTitle, setReportTitle] = useState(""), [testedQuantity, setTestedQuantity] = useState("");
   const [testingDate, setTestingDate] = useState(dubaiTestingDate);
   const [creating, setCreating] = useState(false), [createError, setCreateError] = useState("");
   const [mobileCreateOpen, setMobileCreateOpen] = useState(false);
   const [sidebar, setSidebar] = useState<HTMLElement | null>(null);
   const createBusy = useRef(false), mounted = useRef(false);
+  const createRequest = useRef<{ payload: string; id: string } | null>(null);
   const readVersion = useRef(0), context = useRef({ rowId, owner: getUserId() });
   context.current = { rowId, owner: getUserId() };
   useEffect(() => { mounted.current = true; setSidebar(document.getElementById("right-sidebar-actions")); return () => { mounted.current = false; ++readVersion.current; }; }, []);
@@ -85,9 +90,14 @@ export default function LedEventReportsClient({ category, subcategory, rowId, in
     document.addEventListener("keydown", escape); return () => document.removeEventListener("keydown", escape);
   }, [mobileCreateOpen]);
 
-  const choices = options.filter(option => listType === "all" || option.list_type === listType);
+  const standalone = isStandaloneLedReportType(listType);
+  const choices = options.filter(option => option.list_type === listType);
   const chosen = choices.find(option => option.id === chosenListId);
   const selectedReport = workspace?.reports.find(report => report.id === selectedId);
+  let manualFieldsValid = false;
+  if (standalone && workspace && reportTitle.trim() && reportTitle.trim().length <= 160) {
+    try { ledTestedCabinetsFromInput(testedQuantity, workspace.row.size); manualFieldsValid = true; } catch {}
+  }
 
   function repairRecorded(reportId: string, remaining: number) {
     ++readVersion.current; // A pre-repair read cannot replace the confirmed quantity.
@@ -98,21 +108,35 @@ export default function LedEventReportsClient({ category, subcategory, rowId, in
   async function createReport() {
     if (!editable || !canEditReportForRoute(category, subcategory) || createBusy.current) return;
     if (isOffline()) { setCreateError("App is offline. Connect to create a report."); return; }
-    if (!chosen || !testingDate) { setCreateError("Choose an event and testing date."); return; }
+    if (!testingDate || !workspace || workspace.row.id !== rowId) { setCreateError("Choose a testing date and refresh the cabinet if needed."); return; }
+    let testedCabinets = 0;
+    if (standalone) {
+      if (!reportTitle.trim() || reportTitle.trim().length > 160) { setCreateError("Enter a report title up to 160 characters."); return; }
+      try { testedCabinets = ledTestedCabinetsFromInput(testedQuantity, workspace.row.size); }
+      catch (failure) { setCreateError(failureMessage(failure)); return; }
+    } else if (!chosen) { setCreateError("Choose an event and testing date."); return; }
     const captured = context.current;
     createBusy.current = true; setCreating(true); setCreateError("");
     const current = () => mounted.current && captured.rowId === context.current.rowId && captured.owner === getUserId();
     try {
-      const result = await supabase.rpc("hems_create_led_event_report", { p_row_id: rowId, p_list_id: chosen.id, p_testing_date: testingDate });
+      const manualPayload = { p_row_id: rowId, p_report_type: listType, p_title: reportTitle.trim(), p_total_cabinets: testedCabinets, p_testing_date: testingDate };
+      const payload = JSON.stringify({ ...manualPayload, owner: captured.owner });
+      if (standalone && createRequest.current?.payload !== payload) createRequest.current = { payload, id: createBrowserId() };
+      const result = standalone
+        ? await supabase.rpc("hems_create_led_standalone_report", { ...manualPayload, p_request_id: createRequest.current!.id })
+        : await supabase.rpc("hems_create_led_event_report", { p_row_id: rowId, p_list_id: chosen!.id, p_testing_date: testingDate });
       if (result.error) throw result.error;
       const report = result.data as LedEventReport;
-      if (!report?.id || report.matrix_row_id !== rowId || report.equipment_list_id !== chosen.id) throw new Error("Report creation could not be verified. Refresh before trying again.");
+      if (!report?.id || report.matrix_row_id !== rowId || (standalone
+        ? report.id !== createRequest.current?.id || report.equipment_list_id !== null || report.stock_mode !== "panel_summary" || report.list_type !== listType || report.event_name !== reportTitle.trim() || report.event_quantity !== testedCabinets || report.testing_date !== testingDate
+        : report.equipment_list_id !== chosen!.id)) throw new Error("Report creation could not be verified. Refresh before trying again.");
       if (!current()) return;
       ++readVersion.current; // A pre-create read must not replace this confirmed report.
+      if (standalone) createRequest.current = null; // A later, intentional Create starts a new report.
       setWorkspace(saved => saved ? { ...saved, reports: [...saved.reports.filter(item => item.id !== report.id), report] } : saved);
       setMobileCreateOpen(false); setSelectedId(report.id);
       router.push(ledReportHref(base, report.id), { scroll: false });
-    } catch (failure) { if (current()) setCreateError(failureMessage(failure)); }
+    } catch (failure) { if (current()) setCreateError(failureMessage(failure, standalone)); }
     finally { createBusy.current = false; if (current()) { setCreating(false); setRefreshing(false); } }
   }
 
@@ -122,14 +146,23 @@ export default function LedEventReportsClient({ category, subcategory, rowId, in
       <div className="space-y-3 p-4">
         <label className="block text-xs font-medium text-gray-600">List type
           <div className="relative mt-1">
-          <select value={listType} onChange={event => { setListType(event.target.value); setChosenListId(""); }} disabled={creating}
+          <select value={listType} onChange={event => { const next = LED_REPORT_TYPES.find(item => item.value === event.target.value)?.value; if (next) { setListType(next); setChosenListId(""); setCreateError(""); } }} disabled={creating}
             className="h-10 w-full min-w-0 appearance-none rounded-xl border border-gray-300 bg-white pl-3 pr-9 text-base text-gray-900 outline-none focus:border-[#c51b27] focus:ring-1 focus:ring-[#c51b27] sm:text-[13px]">
-            <option value="all">Local Event &amp; Dry Hire</option><option value="local_event">Local Event</option><option value="dry_hire">Dry Hire</option>
+            {LED_REPORT_TYPES.map(type => <option key={type.value} value={type.value}>{type.label}</option>)}
           </select>
           <ChevronDown size={16} aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-gray-500" />
           </div>
         </label>
-        <label className="block text-xs font-medium text-gray-600">Select event
+        {standalone ? <>
+          <label className="block text-xs font-medium text-gray-600">Report title
+            <input type="text" value={reportTitle} onChange={event => setReportTitle(event.target.value)} maxLength={160} disabled={creating} data-led-standalone-title
+              className="mt-1 h-10 w-full min-w-0 rounded-xl border border-gray-300 bg-white px-3 text-base text-gray-900 outline-none focus:border-[#c51b27] focus:ring-1 focus:ring-[#c51b27] sm:text-[13px]" />
+          </label>
+          <label className="block text-xs font-medium text-gray-600">Total Qty tested ({workspace && ledCabinetArea(workspace.row.size) ? "sqm" : "cabinets"})
+            <input type="number" min={workspace ? ledCabinetArea(workspace.row.size) || 1 : 1} step={workspace ? ledCabinetArea(workspace.row.size) || 1 : 1} value={testedQuantity} onChange={event => setTestedQuantity(event.target.value)} disabled={creating} data-led-standalone-total
+              className="mt-1 h-10 w-full min-w-0 rounded-xl border border-gray-300 bg-white px-3 text-base text-gray-900 outline-none focus:border-[#c51b27] focus:ring-1 focus:ring-[#c51b27] sm:text-[13px]" />
+          </label>
+        </> : <><label className="block text-xs font-medium text-gray-600">Select event
           <div className="relative mt-1">
           <select value={chosenListId} onChange={event => setChosenListId(event.target.value)} disabled={creating || optionsLoading}
             className="h-10 w-full min-w-0 appearance-none rounded-xl border border-gray-300 bg-white pl-3 pr-9 text-base text-gray-900 outline-none focus:border-[#c51b27] focus:ring-1 focus:ring-[#c51b27] sm:text-[13px]">
@@ -142,14 +175,14 @@ export default function LedEventReportsClient({ category, subcategory, rowId, in
         {!optionsLoading && !optionsError && !choices.length ? <p className="text-xs text-gray-500">No eligible lists containing this cabinet.</p> : null}
         {optionsError ? <p role="alert" className="text-xs text-red-600">{optionsError}</p> : null}
         {chosen && workspace ? <p className="rounded-xl bg-gray-50 px-3 py-2 text-xs leading-5 text-gray-500">
-          {chosen.reference} · {chosen.list_status.replace(/_/g, " ")}<br />Total Qty: {ledEventSquareMetres(chosen.event_quantity, workspace.row.size)} ({chosen.event_quantity} cabinets)
-        </p> : null}
+          {chosen.reference} · {chosen.list_status.replace(/_/g, " ")}<br />{`${reportQuantityLabel(chosen.list_type)}: `}{ledEventSquareMetres(chosen.event_quantity, workspace.row.size)} ({chosen.event_quantity} cabinets)
+        </p> : null}</>}
         <label className="block text-xs font-medium text-gray-600">Testing date
           <input type="date" value={testingDate} onChange={event => setTestingDate(event.target.value)} disabled={creating}
             className="mt-1 h-10 w-full min-w-0 rounded-xl border border-gray-300 bg-white px-3 text-base text-gray-900 outline-none focus:border-[#c51b27] focus:ring-1 focus:ring-[#c51b27] sm:text-[13px]" />
         </label>
         {createError ? <p role="alert" className="text-xs text-red-600">{createError}</p> : null}
-        <button type="button" onClick={() => void createReport()} disabled={creating || optionsLoading || !chosen || !testingDate}
+        <button type="button" onClick={() => void createReport()} disabled={creating || !testingDate || (standalone ? !manualFieldsValid : optionsLoading || !chosen)}
           className="flex min-h-10 w-full items-center justify-center gap-2 rounded-xl bg-[#c51b27] px-3 text-xs font-semibold text-white outline-none hover:bg-[#ad1621] focus-visible:ring-2 focus-visible:ring-red-200 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:bg-gray-400">
           <Plus size={14} />{creating ? "Creating..." : "Create Report"}
         </button>
@@ -190,16 +223,16 @@ export default function LedEventReportsClient({ category, subcategory, rowId, in
         <section key={group.key} className="overflow-hidden rounded-2xl border border-gray-300 border-l-[3px] border-l-[#c51b27] bg-white" data-led-event-group>
           <div className="border-b border-gray-300 bg-gray-200 px-4 py-3" data-led-event-group-heading>
             <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="break-words text-sm font-semibold text-gray-900">{group.report.list_type === "dry_hire" ? `Company name: ${group.report.event_name}` : group.report.event_name}</h2>
-              <span className="rounded-md bg-white px-2 py-1 text-[11px] font-medium text-gray-500">{group.report.list_type === "local_event" ? "Local Event" : "Dry Hire"} · {group.report.list_reference}</span></div>
+              <span className="rounded-md bg-white px-2 py-1 text-[11px] font-medium text-gray-500">{ledReportTypeLabel(group.report.list_type)} · {group.report.list_reference}</span></div>
             {group.report.list_type === "dry_hire" ? <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-600"><p><span className="text-gray-500">Pickup Date:</span> {ledEventDate(group.report.event_start_date)}</p><p><span className="text-gray-500">Return Date:</span> {ledEventDate(group.report.event_end_date)}</p></div>
-              : <p className="mt-1 text-xs leading-5 text-gray-500">{group.report.location ? `${group.report.location} · ` : ""}{ledEventDate(group.report.event_start_date)}{group.report.event_end_date ? ` – ${ledEventDate(group.report.event_end_date)}` : ""}</p>}
+              : group.report.list_type === "local_event" ? <p className="mt-1 text-xs leading-5 text-gray-500">{group.report.location ? `${group.report.location} · ` : ""}{ledEventDate(group.report.event_start_date)}{group.report.event_end_date ? ` – ${ledEventDate(group.report.event_end_date)}` : ""}</p> : null}
           </div>
           <div className="divide-y divide-gray-200">{group.reports.map(report => <div key={report.id} className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center" data-led-event-report-row>
             <Link href={ledReportHref(base, report.id)} onClick={() => setSelectedId(report.id)} className="min-w-0 flex-1 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-red-200">
               <div className="flex items-center gap-2 text-xs font-semibold text-gray-800"><CalendarDays size={14} />Testing: {ledEventDate(report.testing_date)}</div>
               <div className="mt-1.5 flex flex-col gap-y-1 text-[11px] leading-5 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-x-8" data-led-event-report-meta>
                 <p className="min-w-0 break-words text-gray-500 sm:flex-1" data-led-report-created-by>Created by {report.created_by_name}</p>
-                <p className="text-gray-600 sm:ml-auto" data-led-report-total-qty>Total Qty: <span className="font-semibold text-gray-800">{ledEventSquareMetres(report.event_quantity, workspace.row.size)}</span></p>
+                <p className="text-gray-600 sm:ml-auto" data-led-report-total-qty>{`${reportQuantityLabel(report.list_type)}: `}<span className="font-semibold text-gray-800">{ledEventSquareMetres(report.event_quantity, workspace.row.size)}</span></p>
               </div>
               <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]"><span className="rounded-md bg-gray-100 px-2 py-1 text-gray-600">{report.issue_count || 0} issue types</span>
                 {!report.summary_revision && !report.issue_count ? <span className="rounded-md bg-gray-100 px-2 py-1 text-gray-500">Not tested yet</span>
@@ -215,7 +248,7 @@ export default function LedEventReportsClient({ category, subcategory, rowId, in
           </div>)}</div>
         </section>
       )) : null}
-      {workspace && !workspace.reports.length && !error ? <div className="rounded-2xl border border-dashed border-gray-300 bg-white px-4 py-8 text-center text-sm text-gray-500">No event reports yet.{editable ? " Choose Create Report to start." : ""}</div> : null}
+      {workspace && !workspace.reports.length && !error ? <div className="rounded-2xl border border-dashed border-gray-300 bg-white px-4 py-8 text-center text-sm text-gray-500">No reports yet.{editable ? " Choose Create Report to start." : ""}</div> : null}
       {workspace && workspace.legacy_issue_count > 0 ? <Link href={ledReportHref(base, "legacy")} onClick={() => setSelectedId("legacy")}
         className="block overflow-hidden rounded-2xl border border-gray-300 bg-white outline-none focus-visible:ring-2 focus-visible:ring-red-200" data-led-previous-reports><h2 className="border-b border-gray-300 bg-gray-200 px-4 py-2 text-sm font-semibold text-gray-800">Previous Reports</h2>
         <p className="px-4 py-2 text-xs leading-5 text-gray-600">{workspace.legacy_issue_count} existing issues and their repair history. No event was guessed or reassigned.</p></Link> : null}

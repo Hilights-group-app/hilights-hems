@@ -1179,9 +1179,10 @@ export default function EquipmentListDetailsClient({
   const isOwner = Boolean(
     list && currentUserId && list.created_by === currentUserId,
   );
-  const canDeleteDraft = Boolean(isDraft && (isInternalUse ? isManager : isOwner));
-  const canEditDraft = canEditEquipmentDraft(list, currentUserId, isManager);
-  const canShareDraft = canShareEquipmentDraft(list, currentUserId);
+  const projectReadOnly = currentRole === "project_manager";
+  const canDeleteDraft = Boolean(!projectReadOnly && isDraft && (isInternalUse ? isManager : isOwner));
+  const canEditDraft = !projectReadOnly && canEditEquipmentDraft(list, currentUserId, isManager);
+  const canShareDraft = !projectReadOnly && canShareEquipmentDraft(list, currentUserId);
   const sharedDraft = isSharedEquipmentDraft(list, currentUserId);
   const canSubmitDraft = Boolean(canEditDraft && !isInternalUse && isOwner);
   const canReview = Boolean(
@@ -1197,7 +1198,7 @@ export default function EquipmentListDetailsClient({
   );
   const canChangeItems = Boolean(!savingDraftOrder && (canEditDraft || canReview));
 
-  const canReorderDraft = Boolean(!isMaintenanceList && ((isDraft && canEditDraft) || (list?.status === "pending" && (isOwner || isManager))) && !savingDraftOrder && !pendingCustomEdits && !submitting);
+  const canReorderDraft = Boolean(!projectReadOnly && !isMaintenanceList && ((isDraft && canEditDraft) || (list?.status === "pending" && (isOwner || isManager))) && !savingDraftOrder && !pendingCustomEdits && !submitting);
 
   function clearDraftDrag() {
     setDragGroupKey(null);
@@ -2978,9 +2979,9 @@ export default function EquipmentListDetailsClient({
           </div>
 
           <div className={`flex max-w-full flex-wrap items-center justify-end gap-2 ${headerStyles.actions}`}>
-            <LocalEventHeaderEdit key={`${list.id}:${currentUserId}`} list={list} owner={currentUserId} role={currentRole}
+            <LocalEventHeaderEdit key={`${list.id}:${currentUserId}`} list={list} owner={projectReadOnly?"":currentUserId} role={currentRole}
               onSaved={fields=>void refreshAfterEventHeader(true,fields)} onRefresh={()=>void refreshAfterEventHeader(false)}/>
-            <DryHireHeaderEdit key={`dry-hire:${list.id}:${currentUserId}`} list={list} owner={currentUserId} role={currentRole}
+            <DryHireHeaderEdit key={`dry-hire:${list.id}:${currentUserId}`} list={list} owner={projectReadOnly?"":currentUserId} role={currentRole}
               onSaved={fields=>void refreshAfterEventHeader(true,fields)} onRefresh={()=>void refreshAfterEventHeader(false)}/>
             {canShareDraft ? (
               <EquipmentDraftShareButton list={list} onSaved={(userIds) => {

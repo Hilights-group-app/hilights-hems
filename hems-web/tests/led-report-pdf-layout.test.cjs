@@ -55,6 +55,14 @@ test('compact PDF header has company, separate creator, aligned dates and the co
   assert.ok(dates.every(Boolean)); assert.ok(dates.every(item => item.args[2] === dates[0].args[2])); assert.ok(dates[0].args[1] < dates[1].args[1] && dates[1].args[1] < dates[2].args[1]);
   assert.ok(textAt(trace, '70 sqm').args[2] < 100, 'summary is kept near the top, not below a large header');
 });
+for (const [type, label] of [['warehouse_inspection', 'Warehouse Inspection'], ['handling_damage', 'Handling Damage'], ['transport_damage', 'Transport Damage']]) test(`${label} PDF has its own heading, manual title and testing date, not Local Event/Dry Hire labels`, async () => {
+  const data = workspace(); Object.assign(data.report, { list_type: type, list_reference: 'LR-2026-123456789ABC', equipment_list_id: null, event_name: 'AIM', event_start_date: null, event_end_date: null, location: 'DO NOT SHOW' });
+  const { make, trace } = moduleWithTrace(), result = await make(data, new AbortController().signal, async () => null), text = content(result);
+  const drawnText = trace.text.map(item => Array.isArray(item.args[0]) ? item.args[0].join(' ') : item.args[0]).join(' ').replace(/\s/g, '');
+  assert.ok(drawnText.includes(label.replace(/\s/g, ''))); assert.match(text, /Report title: AIM/); assert.match(text, /Testing date/); assert.match(text, /30 Nov 2026/);
+  assert.doesNotMatch(text, /Company name|Event name|DO NOT SHOW|Pickup|Return Date|Setup|Dismantling|Local Event|Dry Hire/);
+  assert.equal(result.fileName, 'LR-2026-123456789ABC-LED-report-2026-11-30.pdf'); assert.match(text, /70 sqm/); assert.match(text, /3.75 sqm/);
+});
 test('Local Event PDF retains event/location and setup/dismantling dates, with safe long-name wrapping', async () => {
   const data = workspace(); Object.assign(data.report, { list_type: 'local_event', list_reference: 'EV-2026-0039', event_name: 'DWTC Exhibition and Conference '.repeat(5), location: 'Dubai World Trade Centre, Exhibition Halls 1 and 2 '.repeat(4) });
   const { make, trace } = moduleWithTrace(), result = await make(data, new AbortController().signal, async () => null), text = content(result);

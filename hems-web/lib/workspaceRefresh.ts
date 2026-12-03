@@ -1,6 +1,7 @@
 /** Signals from the existing authenticated Realtime channel; no extra channel. */
 export const NOTIFICATION_FEED_EVENT = "hems:notification-feed-change";
 export const MAINTENANCE_ALERTS_EVENT = "hems:maintenance-alerts-change";
+export const EQUIPMENT_LIST_FEED_EVENT = "hems:equipment-list-feed-change";
 
 type RefreshOptions = {
   debounceMs?: number;

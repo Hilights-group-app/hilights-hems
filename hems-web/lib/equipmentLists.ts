@@ -44,6 +44,7 @@ export type EquipmentList = {
   created_by: string | null;
   created_by_name: string | null;
   shared_with?: string[] | null;
+  calendar_event_id?: string | null;
   created_at: string;
   updated_at: string;
 };

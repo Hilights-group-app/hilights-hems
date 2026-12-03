@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/client";
 export type UserRole =
   | "admin"
   | "warehouse_manager"
+  | "project_manager"
   | "head"
   | "viewer";
 
@@ -103,7 +104,7 @@ export function isWarehouseManager(): boolean {
 }
 
 export function isViewer(): boolean {
-  return getUserRole() === "viewer";
+  return getUserRole() === "viewer" || getUserRole() === "project_manager";
 }
 
 export function isHead(): boolean {
@@ -126,7 +127,7 @@ export function canImportInventory(): boolean {
 }
 
 export function canCreateEquipmentLists(): boolean {
-  return getUserRole() !== null;
+  return ["admin","warehouse_manager","head","viewer"].includes(getUserRole()||"");
 }
 
 export function canCreateMaintenanceLists(): boolean {
@@ -193,6 +194,7 @@ export function canAccessReports(): boolean {
     role === "warehouse_manager" ||
     role === "head" ||
     role === "viewer"
+    || role === "project_manager"
   );
 }
 

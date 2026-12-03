@@ -473,9 +473,9 @@ export default function EquipmentListsSidebar() {
     () =>
       accessibleLists.find((list) => {
         if (list.id !== activeListId) return false;
-        return canEditWorkingEquipmentList(list, currentUserId, canManageLists);
+        return canCreateLists && canEditWorkingEquipmentList(list, currentUserId, canManageLists);
       }) ?? null,
-    [accessibleLists, activeListId, canManageLists, currentUserId],
+    [accessibleLists, activeListId, canManageLists, canCreateLists, currentUserId],
   );
 
   useEffect(() => {
@@ -696,7 +696,7 @@ export default function EquipmentListsSidebar() {
   }
 
   function canEditWorkingList(list: EquipmentList | null) {
-    return canEditWorkingEquipmentList(list, currentUserId, canManageLists);
+    return canCreateLists && canEditWorkingEquipmentList(list, currentUserId, canManageLists);
   }
 
   function clearActiveList() {
