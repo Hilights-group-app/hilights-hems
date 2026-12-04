@@ -375,3 +375,72 @@ a.location:hover { color: #a81524; text-decoration: underline; }
   .spanningBar small { font-size: .5625rem; }
   .calendarFoot > span:last-child { display: none; }
 }
+
+/* Phone Month stays inside the available app viewport, even for six busy weeks.
+   Content shrinks inside equal-height weeks; overflow events stay in +more.
+   Desktop sizing and the full-size day/details drawer are intentionally unchanged. */
+.page[data-phone-calendar="true"][data-schedule-view="month"] .monthGrid {
+  overflow: hidden;
+}
+.page[data-phone-calendar="true"][data-schedule-view="month"] .calendarWeeks {
+  min-height: 0;
+  grid-template-rows: repeat(var(--calendar-weeks),minmax(0,1fr));
+}
+.page[data-phone-calendar="true"][data-schedule-view="month"] .calendarWeek {
+  container: phone-month-week / size;
+  min-height: 0;
+  overflow: hidden;
+  grid-template-rows: minmax(0,.95fr) repeat(var(--calendar-lanes),minmax(0,1fr)) minmax(0,.8fr);
+}
+.page[data-phone-calendar="true"][data-schedule-view="month"] .day {
+  padding: 1px 2px;
+}
+.page[data-phone-calendar="true"][data-schedule-view="month"] .dayNumber {
+  width: clamp(8px,calc(60cqh / (var(--calendar-lanes) + 1.5)),18px);
+  height: clamp(8px,calc(60cqh / (var(--calendar-lanes) + 1.5)),18px);
+  font-size: clamp(7px,12cqh,11px);
+}
+.page[data-phone-calendar="true"][data-schedule-view="month"] .spanningBar {
+  min-height: 0;
+  margin-block: 1px;
+  padding: 0 2px;
+  line-height: 1.1;
+}
+.page[data-phone-calendar="true"][data-schedule-view="month"] .spanningBar strong {
+  font-size: clamp(7px,calc(27cqh / var(--calendar-lanes)),10px);
+}
+.page[data-phone-calendar="true"][data-schedule-view="month"] .spanningBar small {
+  margin-top: 0;
+  font-size: clamp(6px,calc(22cqh / var(--calendar-lanes)),9px);
+}
+.page[data-phone-calendar="true"][data-schedule-view="month"] .more {
+  align-self: stretch;
+  overflow: hidden;
+  padding: 0 2px;
+  font-size: clamp(7px,11cqh,9px);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  line-height: 1;
+}
+/* Timing remains in ARIA/title and Day events when a miniature bar is too short. */
+@container phone-month-week (max-height: 96px) {
+  .calendarWeek[data-calendar-lanes="3"] .spanningBar small { display: none; }
+}
+@container phone-month-week (max-height: 70px) {
+  .calendarWeek[data-calendar-lanes="2"] .spanningBar small { display: none; }
+}
+@container phone-month-week (max-height: 42px) {
+  .spanningBar small { display: none; }
+}
+
+/* NavigationFeedbackLink wraps its children in a span: keep the Home icon
+   visible instead of hiding that wrapper with the compact text labels. */
+.headerActions .homeButton { width: 2rem; min-height: 2rem; padding: .25rem; color: #27303d; }
+.headerActions .homeButton > span { display: inline-flex; align-items: center; justify-content: center; }
+.headerActions .homeButton svg { display: block; flex-shrink: 0; width: 18px; height: 18px; }
+.pdfAction { position: relative; display: flex; min-width: 0; }
+.pdfNotice { position: absolute; top: calc(100% + .4rem); right: 0; z-index: 60; width: min(18rem,calc(100vw - 1.5rem)); padding: .7rem; border: 1px solid #f0c4c8; border-radius: .55rem; background: #fff7f7; color: #92202c; font-size: .75rem; line-height: 1.45; box-shadow: 0 5px 18px rgb(0 0 0 / .1); }
+.pdfNotice button { float: right; display: grid; place-items: center; margin: 0 0 .2rem .4rem; padding: .1rem; border: 0; background: transparent; color: inherit; }
+@media (max-width: 767px) {
+  .page[data-schedule-view="month"] .filters { display: none; }
+}

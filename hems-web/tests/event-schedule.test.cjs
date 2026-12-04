@@ -239,6 +239,7 @@ function viewHarness(options = {}) {
     '@/lib/calendarMonthLayout':require('../lib/calendarMonthLayout.ts'),
     '@/lib/calendarLocation':require('../lib/calendarLocation.ts'),
     '@/components/CalendarMonthGrid':{__esModule:true,default:Grid},
+    '@/components/EventSchedulePdfButton':{__esModule:true,default:'SchedulePdfButton'},
     '@/components/CalendarEventLanes':{__esModule:true,default:Lanes},
     '@/lib/calendarEventLanes':laneHelpers,
     '@/components/EventScheduleDrawer':{__esModule:true,default:'Drawer'},
@@ -448,4 +449,30 @@ test('every device has Month only on initial render, navigation and a fresh visi
   nodes(tree,n=>n.props?.['aria-label']==='Next month')[0].props.onClick();tree=app.render();assert.equal(tree.props['data-schedule-view'],'month');app.unmount();
   const fresh=viewHarness(options);assert.equal(fresh.render().props['data-schedule-view'],'month');fresh.unmount();
  }
+});
+
+test('phone hides type filter and always shows/exports both types after a desktop filter',()=>{
+ const options={phone:false,layout:'desktop'},app=viewHarness(options);let tree=app.render();
+ nodes(tree,n=>n.type==='select'&&n.props['aria-label']==='Event type filter')[0].props.onChange({target:{value:'dry_hire'}});tree=app.render();
+ let pdf=nodes(tree,n=>n.type==='SchedulePdfButton')[0];assert.equal(pdf.props.type,'dry_hire');assert.deepEqual(pdf.props.entries.map(e=>e.id),['event:hire']);
+ options.phone=true;options.layout='compact';tree=app.render();
+ assert.equal(nodes(tree,n=>n.type==='select'&&n.props['aria-label']==='Event type filter').length,0);
+ pdf=nodes(tree,n=>n.type==='SchedulePdfButton')[0];assert.equal(pdf.props.type,'all');assert.deepEqual(pdf.props.entries.map(e=>e.id),['event:local','event:hire']);
+ assert.equal(pdf.props.month,'2026-12');assert.equal(pdf.props.disabled,false);app.unmount();
+});
+test('Home is icon-only with an accessible name on laptop and phone',()=>{
+ for(const options of [{layout:'desktop',phone:false},{layout:'compact',phone:true}]){
+  const app=viewHarness(options),tree=app.render(),home=nodes(tree,n=>n.type==='NavigationFeedbackLink')[0];
+  assert.equal(home.props['aria-label'],'Home');assert.equal(home.props.title,'Home');assert.match(home.props.className,/homeButton/);
+  assert.equal(text(home),'');assert.equal(nodes(home,n=>n.type==='House').length,1);app.unmount();
+ }
+ const link=read('components/NavigationFeedbackLink.tsx'),css=read('components/EventSchedule.module.css');
+ assert.match(link,/aria-label=\{ariaLabel\}/);assert.match(link,/title=\{title\}/);
+ assert.match(css,/\.headerActions \.homeButton > span \{ display: inline-flex/);
+});
+test('calendar PDF is disabled for loading, errors, sign-out or truncated schedules; viewers can export',()=>{
+ for(const options of [{loading:true},{error:'failed'},{signedIn:false},{truncated:true}]){
+  const app=viewHarness(options);assert.equal(nodes(app.render(),n=>n.type==='SchedulePdfButton')[0].props.disabled,true);app.unmount();
+ }
+ const app=viewHarness({calendarCanEdit:false});assert.equal(nodes(app.render(),n=>n.type==='SchedulePdfButton')[0].props.disabled,false);app.unmount();
 });

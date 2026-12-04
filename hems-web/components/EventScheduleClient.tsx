@@ -7,6 +7,7 @@ import NavigationFeedbackLink from "@/components/NavigationFeedbackLink";
 import EventScheduleDrawer from "@/components/EventScheduleDrawer";
 import EventScheduleAddEvent from "@/components/EventScheduleAddEvent";
 import CalendarMonthGrid from "@/components/CalendarMonthGrid";
+import EventSchedulePdfButton from "@/components/EventSchedulePdfButton";
 import { useAppLayout } from "@/lib/useAppLayout";
 import { usePhoneCalendar } from "@/lib/usePhoneCalendar";
 import { useCalendarEventForm } from "@/lib/useCalendarEventForm";
@@ -33,6 +34,7 @@ export default function EventScheduleClient() {
   const [type, setType] = useState("all");
   const desktop = useAppLayout() === "desktop";
   const phone=usePhoneCalendar();
+  const activeType=phone?"all":type;
   const [panels, setPanels] = useState<{ left: HTMLElement | null; right: HTMLElement | null }>({ left: null, right: null });
   const [mobilePanel, setMobilePanel] = useState<"left" | "right" | null>(null);
   const dayButtons = useRef(new Map<string, HTMLButtonElement>());
@@ -45,7 +47,7 @@ export default function EventScheduleClient() {
   const creator = useCalendarEventForm(state.owner, activeSelected, (event,mode) => {
     if(mode==="create"||mode==="edit"){const date=event.start_date;setMonth(date.slice(0, 7));setSelected(date);setMobilePanel(null);}state.refresh();
   },calendarAccess.canEdit);
-  const filtered = useMemo(() => filterScheduleEntries(entries, type, "all", ""), [entries, type]);
+  const filtered = useMemo(() => filterScheduleEntries(entries, activeType, "all", ""), [entries, activeType]);
   const byDay = useMemo(() => new Map(days.map(day => [day, filtered.filter(entry => scheduleIncludes(entry, day))])), [days, filtered]);
   const selectedEntries = filtered.filter(entry => scheduleIncludes(entry, activeSelected));
   const selectedEntry = filtered.find(entry => entry.id === selectedEntryId);
@@ -131,7 +133,9 @@ export default function EventScheduleClient() {
           <button type="button" className={styles.button} onClick={() => setMobilePanel("left")} aria-label="Show selected day's events"><ClipboardList size={14} />Day events</button>
           {creator.canCreate?<button type="button" className={styles.button} onClick={() => setMobilePanel("right")} aria-label="Add Event"><Plus size={14} />Add Event</button>:null}
         </> : null}
-        <NavigationFeedbackLink href="/" className={styles.button} aria-label="Home"><House size={13} /><span>Home</span></NavigationFeedbackLink>
+        <EventSchedulePdfButton entries={filtered} month={month} type={activeType} owner={state.owner} updatedAt={state.updatedAt}
+          disabled={!showData||state.loading||state.truncated} />
+        <NavigationFeedbackLink href="/" className={`${styles.button} ${styles.homeButton}`} aria-label="Home" title="Home" loadingLabel=""><House size={18} aria-hidden="true" /></NavigationFeedbackLink>
       </div>
     </header>
 
@@ -148,9 +152,9 @@ export default function EventScheduleClient() {
             {state.loading ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}<span>Refresh</span>
           </button>
         </div>
-      <div className={styles.filters}>
+      {!phone?<div className={styles.filters}>
         <label className={styles.select}><span className="sr-only">Event type</span><select aria-label="Event type filter" value={type} onChange={event => setType(event.target.value)}><option value="all">All types</option><option value="local_event">Local Event</option><option value="dry_hire">Dry Hire</option></select><ChevronDown size={14} aria-hidden="true" /></label>
-      </div>
+      </div>:null}
       </div>
 
       {state.error ? <p role="alert" className={styles.error}>{state.error}</p> : null}

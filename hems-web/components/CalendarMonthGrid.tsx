@@ -14,7 +14,7 @@ export default function CalendarMonthGrid({entries,days,month,selected,today,sho
   const weeks=useMemo(()=>layoutCalendarEventWeeks(showData?entries.map(calendarPhaseEntry):[],days),[entries,days,showData]);
   return <div className={styles.monthGrid} style={{"--calendar-weeks":weeks.length} as CSSProperties} aria-busy={loading}>
     <div className={styles.weekdays} aria-hidden="true">{["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map(day=><span key={day}>{day}</span>)}</div>
-    <div className={styles.calendarWeeks}>{weeks.map(week=><div key={week.days[0]} className={styles.calendarWeek} style={{"--calendar-lanes":Math.max(1,week.lanes)} as CSSProperties}>
+    <div className={styles.calendarWeeks}>{weeks.map(week=><div key={week.days[0]} data-calendar-week={week.days[0]} data-calendar-lanes={Math.max(1,week.lanes)} className={styles.calendarWeek} style={{"--calendar-lanes":Math.max(1,week.lanes)} as CSSProperties}>
       {week.days.map((date,column)=>{
         const count=showData?byDay.get(date)?.length||0:0;
         return <button key={date} type="button" data-schedule-day={date} ref={node=>onDayRef(date,node)}

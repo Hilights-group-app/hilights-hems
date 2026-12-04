@@ -11,12 +11,16 @@ export default function NavigationFeedbackLink({
   loadingLabel = "Opening...",
   className = "",
   onStart,
+  "aria-label": ariaLabel,
+  title,
 }: {
   href: string;
   children: ReactNode;
   loadingLabel?: ReactNode;
   className?: string;
   onStart?: () => void;
+  "aria-label"?: string;
+  title?: string;
 }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -33,6 +37,8 @@ export default function NavigationFeedbackLink({
     <Link
       href={href}
       aria-busy={opening}
+      aria-label={ariaLabel}
+      title={title}
       onClick={(event) => {
         event.preventDefault();
         if (opening) return;
