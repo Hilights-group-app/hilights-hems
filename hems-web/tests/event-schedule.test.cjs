@@ -251,9 +251,11 @@ function viewHarness(options = {}) {
   const expand = node => Array.isArray(node) ? node.map(expand) : node && typeof node === 'object' ? typeof node.type === 'function' ? expand(node.type(node.props)) : { ...node, props: { ...node.props, children: expand(node.props?.children) } } : node;
   return { state,win,windows,saveEvent:event=>savedCallback(event,'create'),render: () => {react.render(()=>component());return expand(react.render(() => component()));}, unmount: () => react.unmount() };
 }
-test('real view retains lanes and date controls, showing manual events without list navigation or status filters', () => {
+test('real view opens in Month with date controls, showing manual events without list navigation or status filters', () => {
   const app = viewHarness(), tree = app.render();
-  assert.equal(nodes(tree, n => n.props?.['data-schedule-day']).length, 31);
+  assert.equal(tree.props['data-schedule-view'],'month');
+  assert.equal(nodes(tree,n=>n.props?.['aria-label']==='Calendar view').length,0);
+  assert.equal(nodes(tree, n => n.props?.['data-schedule-day']).length, 35);
   assert.equal(nodes(tree, n => n.props?.['aria-current'] === 'date')[0].props['data-schedule-day'], '2026-12-01');
   const cards = nodes(tree, n => n.props?.['data-schedule-entry']); assert.equal(cards.length, 2);
   assert.match(text(cards[0]), /Book Fair/); assert.match(text(cards[0]), /Setup/); assert.match(text(cards[0]), /Dismantling/);
@@ -262,27 +264,27 @@ test('real view retains lanes and date controls, showing manual events without l
   assert.equal(nodes(tree,n=>n.props?.['aria-label']==='List status').length,0);
   app.unmount();
 });
-test('laptop timeline arrows change whole months and Today restores the current month',()=>{
+test('month arrows work on laptop and Today restores the current month',()=>{
  const app=viewHarness();let tree=app.render();
- assert.match(text(tree),/December 2026/);assert.match(text(tree),/31 days · Full month/);
+ assert.match(text(tree),/December 2026/);assert.doesNotMatch(text(tree),/Timeline|15 days/);
  nodes(tree,n=>n.props?.['aria-label']==='Next month')[0].props.onClick();tree=app.render();
- const january=nodes(tree,n=>n.props?.['data-schedule-day']);assert.equal(january.length,31);assert.equal(january[0].props['data-schedule-day'],'2027-01-01');assert.equal(january.at(-1).props['data-schedule-day'],'2027-01-31');
+ const january=nodes(tree,n=>n.props?.['data-schedule-day']);assert.equal(january.length,35);assert.equal(january[0].props['data-schedule-day'],'2026-12-28');assert.equal(january.at(-1).props['data-schedule-day'],'2027-01-31');
  assert.equal(january.find(n=>n.props['aria-pressed']).props['data-schedule-day'],'2027-01-01');
  nodes(tree,n=>n.props?.['aria-label']==='Previous month')[0].props.onClick();tree=app.render();
- assert.equal(nodes(tree,n=>n.props?.['data-schedule-day'])[0].props['data-schedule-day'],'2026-12-01');
+ assert.equal(nodes(tree,n=>n.props?.['data-schedule-day'])[0].props['data-schedule-day'],'2026-11-30');
  nodes(tree,n=>n.type==='button'&&text(n)==='Today')[0].props.onClick();tree=app.render();
  assert.equal(nodes(tree,n=>n.props?.['data-schedule-day']&&n.props['aria-pressed'])[0].props['data-schedule-day'],'2026-12-01');app.unmount();
 });
 test('sidebar stays compact initially and selecting one event opens only its details',()=>{
  const app=viewHarness();let tree=app.render();assert.equal(nodes(tree,n=>n.type==='details')[0].props.open,false);
- nodes(tree,n=>n.props?.['aria-label']==='View Eventum')[0].props.onClick();tree=app.render();
+ nodes(tree,n=>n.props?.['data-schedule-summary']==='event:hire')[0].props.onClick();tree=app.render();
  assert.equal(nodes(tree,n=>n.type==='details')[0].props.open,true);
  assert.deepEqual(nodes(tree,n=>n.props?.['data-schedule-entry']).map(n=>n.props['data-schedule-entry']),['event:hire']);app.unmount();
 });
 test('selecting a later day keeps the full month visible without re-anchoring',()=>{
  const app=viewHarness();let tree=app.render();
  nodes(tree,n=>n.props?.['data-schedule-day']==='2026-12-23')[0].props.onClick();tree=app.render();
- const dates=nodes(tree,n=>n.props?.['data-schedule-day']);assert.equal(dates.length,31);assert.equal(dates[0].props['data-schedule-day'],'2026-12-01');
+ const dates=nodes(tree,n=>n.props?.['data-schedule-day']);assert.equal(dates.length,35);assert.equal(dates[0].props['data-schedule-day'],'2026-11-30');
  assert.equal(dates.find(n=>n.props['aria-pressed']).props['data-schedule-day'],'2026-12-23');app.unmount();
 });
 test('actual type/day/month/Today handlers work without a search field or monthly counter', () => {
@@ -291,7 +293,7 @@ test('actual type/day/month/Today handlers work without a search field or monthl
   tree = app.render(); assert.deepEqual(nodes(tree, n => n.props?.['data-schedule-entry']).map(n => n.props['data-schedule-entry']), ['event:hire']);
   assert.equal(nodes(tree,n=>n.type==='input'&&n.props.type==='search').length,0);assert.doesNotMatch(text(tree),/entries this month/);
   tree = app.render(); nodes(tree, n => n.props?.['data-schedule-day'] === '2026-12-05')[0].props.onClick(); tree = app.render(); assert.match(text(tree), /5 Dec 2026/); assert.equal(nodes(tree, n => n.props?.['data-schedule-entry']).length, 0);
-  nodes(tree, n => n.type === 'button' && text(n) === 'Month')[0].props.onClick();tree=app.render();assert.equal(nodes(tree,n=>n.props?.['data-schedule-day']).length,35);
+  assert.equal(nodes(tree,n=>n.props?.['data-schedule-day']).length,35);
   nodes(tree, n => n.props?.['aria-label'] === 'Next month')[0].props.onClick(); tree = app.render(); assert.match(text(tree), /January 2027/);
   nodes(tree, n => n.type === 'button' && text(n) === 'Today')[0].props.onClick(); tree = app.render(); assert.match(text(tree), /December 2026/); assert.equal(nodes(tree, n => n.props?.['data-schedule-day'] && n.props?.['aria-pressed'] === true)[0].props['data-schedule-day'], '2026-12-01');
   app.unmount();
@@ -353,64 +355,66 @@ test('daily events do not fill unscheduled gaps from old equipment-list links',(
  let tree=app.render();assert.equal(nodes(tree,n=>n.props?.['data-schedule-entry']).length,0);assert.equal(nodes(tree,n=>n.props?.['data-phase']==='equipment').length,0);
  nodes(tree,n=>n.props?.['data-schedule-day']==='2026-12-03')[0].props.onClick();tree=app.render();const card=nodes(tree,n=>n.props?.['data-schedule-entry']==='event:plan')[0];assert.match(text(card),/Show/);assert.match(text(card),/10:00 – 23:00/);assert.doesNotMatch(text(card),/Open list|equipment list linked/);app.unmount();
 });
-test('phone timeline starts on today rather than Monday, with no history or Month switch',()=>{
+test('phone opens the complete Month grid with no Timeline or view switch',()=>{
  const app=viewHarness({phone:true,layout:'compact'}),tree=app.render(),days=nodes(tree,n=>n.props?.['data-schedule-day']);
- assert.equal(tree.props['data-phone-calendar'],true);assert.equal(tree.props['data-schedule-view'],'week');assert.equal(days.length,42);
- assert.equal(days[0].props['data-schedule-day'],'2026-12-01');assert.ok(days.every(node=>node.props['data-schedule-day']>='2026-12-01'));
+ assert.equal(tree.props['data-phone-calendar'],true);assert.equal(tree.props['data-schedule-view'],'month');assert.equal(days.length,35);
+ assert.equal(days[0].props['data-schedule-day'],'2026-11-30');assert.equal(days.at(-1).props['data-schedule-day'],'2027-01-03');
  assert.equal(days.filter(node=>node.props.tabIndex===0).length,1);
- assert.equal(nodes(tree,n=>n.props?.['aria-label']==='Previous week'||n.props?.['aria-label']==='Previous month').length,0);
- assert.equal(nodes(tree,n=>n.type==='button'&&text(n)==='Month').length,0);assert.match(text(tree),/15 days visible/);app.unmount();
+ assert.equal(nodes(tree,n=>n.props?.['aria-label']==='Previous month').length,1);
+ assert.equal(nodes(tree,n=>n.props?.['aria-label']==='Calendar view').length,0);assert.doesNotMatch(text(tree),/Timeline|15 days visible|Swipe/);assert.match(text(tree),/December 2026/);app.unmount();
 });
-test('phone Next advances 15 days and Today resets the start without changing desktop navigation',()=>{
+test('phone Next/Previous advance whole months and Today restores this month',()=>{
  const app=viewHarness({phone:true,layout:'compact'});let tree=app.render();
- nodes(tree,n=>n.props?.['aria-label']==='Next 15 days')[0].props.onClick();tree=app.render();
- assert.equal(nodes(tree,n=>n.props?.['data-schedule-day'])[0].props['data-schedule-day'],'2026-12-16');
- assert.equal(nodes(tree,n=>n.props?.['aria-pressed']===true&&n.props?.['data-schedule-day'])[0].props['data-schedule-day'],'2026-12-16');
+ nodes(tree,n=>n.props?.['aria-label']==='Next month')[0].props.onClick();tree=app.render();
+ assert.match(text(tree),/January 2027/);
+ assert.equal(nodes(tree,n=>n.props?.['aria-pressed']===true&&n.props?.['data-schedule-day'])[0].props['data-schedule-day'],'2027-01-01');
+ nodes(tree,n=>n.props?.['aria-label']==='Previous month')[0].props.onClick();tree=app.render();
+ nodes(tree,n=>n.props?.['aria-label']==='Previous month')[0].props.onClick();tree=app.render();assert.match(text(tree),/November 2026/);
  nodes(tree,n=>n.type==='button'&&text(n)==='Today')[0].props.onClick();tree=app.render();
- assert.equal(nodes(tree,n=>n.props?.['data-schedule-day'])[0].props['data-schedule-day'],'2026-12-01');app.unmount();
+ assert.match(text(tree),/December 2026/);assert.equal(nodes(tree,n=>n.props?.['data-schedule-day']&&n.props['aria-pressed'])[0].props['data-schedule-day'],'2026-12-01');app.unmount();
 });
-test('phone ArrowLeft, ArrowUp and Home cannot navigate before the first forward-only date',()=>{
+test('phone supports historical dates and keyboard navigation instead of the old forward-only clamp',()=>{
  const app=viewHarness({phone:true,layout:'compact'});let tree=app.render();
- for(const key of ['ArrowLeft','ArrowUp','Home']){
-  const first=nodes(tree,n=>n.props?.['data-schedule-day'])[0];let prevented=false;first.props.onKeyDown({key,preventDefault(){prevented=true;}});tree=app.render();assert.ok(prevented);
-  assert.equal(nodes(tree,n=>n.props?.['data-schedule-day']&&n.props['aria-pressed'])[0].props['data-schedule-day'],'2026-12-01');
+ for(const [key,date] of [['ArrowLeft','2026-11-30'],['ArrowUp','2026-11-23'],['Home','2026-11-23']]){
+  const selected=nodes(tree,n=>n.props?.['data-schedule-day']&&n.props['aria-pressed'])[0];let prevented=false;selected.props.onKeyDown({key,preventDefault(){prevented=true;}});tree=app.render();assert.ok(prevented);
+  assert.equal(nodes(tree,n=>n.props?.['data-schedule-day']&&n.props['aria-pressed'])[0].props['data-schedule-day'],date);
  }
- nodes(tree,n=>n.props?.['data-schedule-day']==='2027-01-11')[0].props.onKeyDown({key:'ArrowRight',preventDefault(){}});tree=app.render();
- assert.equal(nodes(tree,n=>n.props?.['data-schedule-day'])[0].props['data-schedule-day'],'2027-01-12');app.unmount();
+ app.unmount();
 });
-test('phone forward window follows Dubai Today on wake and keeps stale selections out of history',()=>{
+test('phone updates Dubai Today on wake without moving the selected day or losing the month',()=>{
  let today='2026-12-01';const app=viewHarness({phone:true,layout:'compact',today:()=>today});app.render();today='2026-12-02';app.win.emit('focus');
- const tree=app.render(),days=nodes(tree,n=>n.props?.['data-schedule-day']);assert.equal(days[0].props['data-schedule-day'],'2026-12-02');assert.equal(days.filter(day=>day.props['aria-pressed']).length,1);app.unmount();
+ const tree=app.render(),days=nodes(tree,n=>n.props?.['data-schedule-day']);assert.equal(days[0].props['data-schedule-day'],'2026-11-30');assert.equal(days.filter(day=>day.props['aria-pressed']).length,1);assert.equal(days.find(day=>day.props['aria-current']==='date').props['data-schedule-day'],'2026-12-02');app.unmount();
 });
-test('switching a historical desktop Month into phone mode never shows past dates',()=>{
+test('resizing a historical desktop Month to phone keeps the same month and selection',()=>{
  const options={phone:false,layout:'desktop'},app=viewHarness(options);let tree=app.render();
- nodes(tree,n=>n.type==='button'&&text(n)==='Month')[0].props.onClick();tree=app.render();nodes(tree,n=>n.props?.['aria-label']==='Previous month')[0].props.onClick();app.render();
- options.phone=true;options.layout='compact';tree=app.render();assert.equal(tree.props['data-schedule-view'],'week');
- assert.equal(nodes(tree,n=>n.props?.['data-schedule-day'])[0].props['data-schedule-day'],'2026-12-01');
+ nodes(tree,n=>n.props?.['aria-label']==='Previous month')[0].props.onClick();app.render();
+ options.phone=true;options.layout='compact';tree=app.render();assert.equal(tree.props['data-schedule-view'],'month');
+ assert.match(text(tree),/November 2026/);assert.equal(nodes(tree,n=>n.props?.['data-schedule-day']&&n.props['aria-pressed'])[0].props['data-schedule-day'],'2026-11-01');
  options.phone=false;options.layout='desktop';tree=app.render();assert.equal(tree.props['data-schedule-view'],'month');assert.match(text(tree),/November 2026/);app.unmount();
 });
-test('saving a past event on phone preserves the save but keeps the calendar at Today',()=>{
+test('saving a past event on phone opens that event month, matching desktop behavior',()=>{
  const app=viewHarness({phone:true,layout:'compact'});app.render();app.saveEvent({start_date:'2026-11-01'});const tree=app.render();
- assert.equal(nodes(tree,n=>n.props?.['data-schedule-day'])[0].props['data-schedule-day'],'2026-12-01');app.unmount();
+ assert.match(text(tree),/November 2026/);assert.equal(nodes(tree,n=>n.props?.['data-schedule-day']&&n.props['aria-pressed'])[0].props['data-schedule-day'],'2026-11-01');app.unmount();
 });
-test('laptop timeline requests the exact month, including February and leap years, with no week padding',()=>{
+test('month grid retains every actual date and its calendar-week padding, including leap years',()=>{
  for(const [month,total]of [['2026-11',30],['2027-02',28],['2028-02',29],['2026-12',31]]){
   const app=viewHarness({today:()=>month+'-15'}),tree=app.render(),dates=nodes(tree,n=>n.props?.['data-schedule-day']);
-  assert.equal(dates.length,total);assert.equal(dates[0].props['data-schedule-day'],month+'-01');assert.equal(dates.at(-1).props['data-schedule-day'],month+'-'+total);
-  assert.deepEqual(app.windows.at(-1),{start:month+'-01',end:month+'-'+total});
-  assert.equal(nodes(tree,n=>n.props?.['data-month-overview']).length,1);assert.match(text(tree),/Timeline/);assert.doesNotMatch(text(tree),/Scroll for later dates/);app.unmount();
+  const actual=dates.filter(n=>n.props['data-schedule-day'].startsWith(month+'-'));assert.equal(actual.length,total);
+  assert.equal(actual[0].props['data-schedule-day'],month+'-01');assert.equal(actual.at(-1).props['data-schedule-day'],month+'-'+total);
+  assert.deepEqual(app.windows.at(-1),{start:dates[0].props['data-schedule-day'],end:dates.at(-1).props['data-schedule-day']});
+  assert.equal(nodes(tree,n=>n.props?.['data-month-overview']).length,0);assert.doesNotMatch(text(tree),/Timeline|Scroll for later dates/);app.unmount();
  }
 });
-test('laptop keyboard navigation crosses month boundaries with exactly one selected day',()=>{
+test('laptop keyboard navigation crosses grid boundaries with exactly one selected day',()=>{
  const app=viewHarness();let tree=app.render();
  nodes(tree,n=>n.props?.['data-schedule-day']==='2026-12-31')[0].props.onKeyDown({key:'ArrowRight',preventDefault(){}});tree=app.render();
- let dates=nodes(tree,n=>n.props?.['data-schedule-day']);assert.equal(dates[0].props['data-schedule-day'],'2027-01-01');assert.deepEqual(dates.filter(n=>n.props['aria-pressed']).map(n=>n.props['data-schedule-day']),['2027-01-01']);
- dates[0].props.onKeyDown({key:'ArrowLeft',preventDefault(){}});tree=app.render();dates=nodes(tree,n=>n.props?.['data-schedule-day']);assert.equal(dates.length,31);assert.equal(dates.at(-1).props['aria-pressed'],true);app.unmount();
+ let dates=nodes(tree,n=>n.props?.['data-schedule-day']);assert.deepEqual(dates.filter(n=>n.props['aria-pressed']).map(n=>n.props['data-schedule-day']),['2027-01-01']);
+ dates.at(-1).props.onKeyDown({key:'ArrowRight',preventDefault(){}});tree=app.render();dates=nodes(tree,n=>n.props?.['data-schedule-day']);assert.match(text(tree),/January 2027/);assert.deepEqual(dates.filter(n=>n.props['aria-pressed']).map(n=>n.props['data-schedule-day']),['2027-01-04']);app.unmount();
 });
-test('compact non-phone windows also fit the month while phone keeps 15-day forward overview',()=>{
+test('compact non-phone and phone windows both use the same complete Month grid',()=>{
  const options={layout:'compact',phone:false},app=viewHarness(options);let tree=app.render();
- assert.equal(nodes(tree,n=>n.props?.['data-month-overview']).length,1);assert.equal(nodes(tree,n=>n.props?.['data-schedule-day']).length,31);
- options.phone=true;tree=app.render();assert.equal(nodes(tree,n=>n.props?.['data-month-overview']).length,0);assert.equal(nodes(tree,n=>n.props?.['data-phone-overview']).length,1);assert.equal(nodes(tree,n=>n.props?.['data-schedule-day']).length,42);app.unmount();
+ assert.equal(tree.props['data-schedule-view'],'month');assert.equal(nodes(tree,n=>n.props?.['data-schedule-day']).length,35);
+ options.phone=true;tree=app.render();assert.equal(tree.props['data-schedule-view'],'month');assert.equal(nodes(tree,n=>n.props?.['data-phone-overview']).length,0);assert.equal(nodes(tree,n=>n.props?.['data-schedule-day']).length,35);app.unmount();
 });
 test('laptop event summaries show event, client, location and actual date range; clicking opens the remaining details',()=>{
  const app=viewHarness({events:[agenda('local',{client_name:'Sample Client',venue:'DWTC',note:'Detail note',start_date:'2026-12-01',end_date:'2026-12-05'})]});let tree=app.render();
@@ -433,5 +437,15 @@ test('calendar read-only users retain events but never receive Add Event control
   const app=viewHarness({layout,calendarCanEdit:false});let tree=app.render();assert.equal(nodes(tree,n=>n.props?.['aria-label']==='Add Event').length,0);if(layout==='desktop')assert.match(text(tree),/Read-only/);assert.equal(nodes(tree,n=>n.type==='AddEvent').length,0);
   if(layout==='compact'){nodes(tree,n=>n.props?.['aria-label']==="Show selected day's events")[0].props.onClick();tree=app.render();}
   assert.ok(nodes(tree,n=>n.props?.['data-schedule-entry']).length>0);assert.equal(nodes(tree,n=>n.type==='button'&&text(n)==='Edit event').length,0);assert.ok(nodes(tree,n=>n.type==='button'&&text(n).includes('View schedule')).length>0);app.unmount();
+ }
+});
+test('every device has Month only on initial render, navigation and a fresh visit',()=>{
+ for(const options of [{layout:'desktop'},{layout:'compact'},{layout:'compact',phone:true}]){
+  const app=viewHarness(options);let tree=app.render();
+  assert.equal(tree.props['data-schedule-view'],'month');
+  assert.equal(nodes(tree,n=>n.props?.['aria-label']==='Calendar view').length,0);assert.doesNotMatch(text(tree),/Timeline/);
+  assert.deepEqual(app.windows.at(-1),{start:'2026-11-30',end:'2027-01-03'});
+  nodes(tree,n=>n.props?.['aria-label']==='Next month')[0].props.onClick();tree=app.render();assert.equal(tree.props['data-schedule-view'],'month');app.unmount();
+  const fresh=viewHarness(options);assert.equal(fresh.render().props['data-schedule-view'],'month');fresh.unmount();
  }
 });

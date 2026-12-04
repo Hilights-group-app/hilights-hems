@@ -167,6 +167,6 @@ test('unauthorized/error state cannot render stale titles; pending load never re
 test('layout is scoped, horizontally scrollable on phones, and adds no stock writes, RPCs or channel',()=>{
  const css=read('components/EventSchedule.module.css'),source=read('components/CalendarEventLanes.tsx')+read('lib/calendarEventLanes.ts');
  assert.match(css,/\.laneViewport[^}]*overflow: auto/);assert.match(css,/\.laneEventName[^}]*position: sticky; left: 0/);
- assert.match(read('components/EventScheduleClient.tsx'),/useState<"week" \| "month">\("week"\)/);
+ const client=read('components/EventScheduleClient.tsx');assert.match(client,/data-schedule-view="month"/);assert.doesNotMatch(client,/<CalendarEventLanes|setView|activeView/);
  assert.doesNotMatch(source,/\.rpc\(|\b(?:supabase|client)\.from\(|\.channel\(|setInterval|supabaseAdmin|\.insert\(|\.update\(|\.delete\(/);
 });

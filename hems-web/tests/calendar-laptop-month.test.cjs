@@ -38,7 +38,7 @@ test('month fit uses true width rather than hiding an oversized fixed-width tabl
  const css=read('components/EventSchedule.module.css'),client=read('components/EventScheduleClient.tsx');
  assert.match(css,/\.laneViewport\[data-month-overview="true"\][^}]*overflow-x: hidden; overflow-y: auto/);
  assert.match(css,/\[data-month-overview="true"\] \.laneTable[^}]*width: 100%; min-width: 0/);
- assert.match(css,/\[data-phone-overview="true"\] \.laneTable[^}]*\/15/);assert.match(client,/monthOverview=\{!phone\}/);
+ assert.match(css,/\[data-phone-overview="true"\] \.laneTable[^}]*\/15/);assert.match(client,/data-schedule-view="month"/);assert.doesNotMatch(client,/<CalendarEventLanes/);
  assert.doesNotMatch(read('components/CalendarEventLanes.tsx')+read('lib/calendarEventLanes.ts'),/\.rpc\(|\b(?:supabase|client)\.from\(|\.channel\(|setInterval/);
 });
 test('laptop weekend shading marks Saturday/Sunday only and retains selected/today states',()=>{
