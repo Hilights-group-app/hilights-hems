@@ -5,6 +5,7 @@ import { refreshPendingReservations, usePendingReservations } from "@/lib/usePen
 import { ReservationReadStatus } from "@/components/ReservedStockBadge";
 import { canManageEquipmentLists } from "@/lib/authStore";
 import { sortByFixtureId } from "@/lib/equipmentListOrder";
+import { useMaintenanceStock } from "@/lib/useMaintenanceStock";
 
 import { Check, Loader2, PackagePlus, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -55,6 +56,9 @@ export default function EquipmentListUnitPicker({
 }) {
   const supabase = useMemo(() => createClient(), []);
   const reservations = usePendingReservations(list.id);
+  const maintenanceList = list.list_type === "maintenance";
+  const maintenanceStock = useMaintenanceStock({listId: list.id, recordType: "unit", parentId: item.id}, maintenanceList);
+  const stockReady = maintenanceList ? maintenanceStock.ready : reservations.ready;
   const [units, setUnits] = useState<UnitRow[]>([]);
   const [existingIds, setExistingIds] = useState<Set<string>>(new Set());
   const [activeRepairIds, setActiveRepairIds] = useState<Set<string>>(
@@ -91,7 +95,7 @@ export default function EquipmentListUnitPicker({
 
       unitsQuery =
         list.list_type === "maintenance"
-          ? unitsQuery.eq("status", "maintenance")
+          ? unitsQuery.or("status.eq.available,status.is.null,status.eq.maintenance")
           : unitsQuery.or(
               ["draft","pending"].includes(list.status) && ["local_event","dry_hire"].includes(list.list_type)
                 ? "status.eq.available,status.is.null,status.eq.in_use"
@@ -172,11 +176,11 @@ export default function EquipmentListUnitPicker({
         .filter(
           (unit) =>
             !existingIds.has(unit.id) && !activeRepairIds.has(unit.id)
-              && (list.list_type === "maintenance" || reservations.index.available("unit",unit.id,
+              && (maintenanceList ? maintenanceStock.ready && (maintenanceStock.rows.get(unit.id)?.selectable_quantity || 0)>0 : reservations.index.available("unit",unit.id,
                 (unit.status === "available" || unit.status == null) && reservations.index.quantity("unit",unit.id) === 0 ? 1 : 0)>0),
         )
         .map((unit) => unit.id),
-    [activeRepairIds, existingIds, units, reservations.index, list.list_type],
+    [activeRepairIds, existingIds, units, reservations.index, maintenanceList, maintenanceStock.ready, maintenanceStock.rows],
   );
 
   const allSelected =
@@ -188,7 +192,7 @@ export default function EquipmentListUnitPicker({
     (allowPendingReview && list.status === "pending");
 
   function toggleUnit(unitId: string) {
-    if (!selectableIds.includes(unitId) || saving || (list.list_type !== "maintenance" && !reservations.ready)) return;
+    if (!selectableIds.includes(unitId) || saving || !stockReady) return;
 
     setSelectedIds((current) => {
       const next = new Set(current);
@@ -200,14 +204,14 @@ export default function EquipmentListUnitPicker({
   }
 
   function toggleAll() {
-    if (saving) return;
+    if (saving || !stockReady) return;
     const next = allSelected ? new Set<string>() : new Set(selectableIds);
     setSelectedIds(next);
     setAutoQuantity(next.size);
   }
 
   function autoSelectQuantity(value: unknown) {
-    if (saving) return;
+    if (saving || !stockReady) return;
 
     const parsed = Math.floor(Number(value) || 0);
     const nextQuantity = Math.max(0, Math.min(selectableIds.length, parsed));
@@ -216,7 +220,7 @@ export default function EquipmentListUnitPicker({
   }
 
   async function addSelectedUnits() {
-    if (saving || !canAddToList || (list.list_type !== "maintenance" && !reservations.ready)) return;
+    if (saving || loading || !canAddToList || !stockReady) return;
 
     const selectedUnits = units.filter(
       (unit) => selectedIds.has(unit.id) && selectableIds.includes(unit.id),
@@ -328,12 +332,12 @@ export default function EquipmentListUnitPicker({
           <div>
             <div className="text-[10px] font-bold uppercase tracking-wider text-gray-500">
               {list.list_type === "maintenance"
-                ? "Maintenance Units"
+                ? "Available & Maintenance Units"
                 : "Available Units"}
             </div>
             <div className="mt-0.5 text-[9px] text-gray-400">
               {list.list_type === "maintenance"
-                ? "Only units already marked Maintenance can be sent for repair."
+                ? "Available units move to Maintenance when this list is approved."
                 : "Choose the exact serial numbers for this list."}
             </div>
           </div>
@@ -342,7 +346,7 @@ export default function EquipmentListUnitPicker({
             <button
               type="button"
               onClick={toggleAll}
-              disabled={saving}
+              disabled={saving || !stockReady}
               className="shrink-0 rounded-full border border-gray-300 px-2.5 py-1 text-[9px] font-semibold text-gray-600 transition hover:border-black hover:text-black disabled:opacity-50"
             >
               {allSelected ? "Clear all" : "Select all"}
@@ -379,7 +383,7 @@ export default function EquipmentListUnitPicker({
         ) : null}
 
         <div className="px-3 py-3 sm:px-5">
-          {loading ? (
+          {loading || (maintenanceList && maintenanceStock.loading) ? (
             <div className="flex items-center justify-center gap-2 py-12 text-xs text-gray-500">
               <Loader2 size={15} className="animate-spin" />
               Loading units...
@@ -387,7 +391,7 @@ export default function EquipmentListUnitPicker({
           ) : units.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-gray-300 px-4 py-10 text-center text-[11px] text-gray-500">
               {list.list_type === "maintenance"
-                ? "No Maintenance units for this item."
+                ? "No Available or Maintenance units for this item."
                 : "No available units for this fixture."}
             </div>
           ) : (
@@ -395,9 +399,13 @@ export default function EquipmentListUnitPicker({
               {units.map((unit) => {
                 const alreadyAdded = existingIds.has(unit.id);
                 const alreadyAtRepair = activeRepairIds.has(unit.id);
-                const reserved = list.list_type !== "maintenance" && reservations.index.quantity("unit",unit.id) > 0;
-                const unavailable = list.list_type !== "maintenance" && reservations.index.available("unit",unit.id,
-                  (unit.status === "available" || unit.status == null) && !reserved ? 1 : 0) < 1;
+                const reserved = maintenanceList
+                  ? unit.status !== "maintenance" && maintenanceStock.ready && (maintenanceStock.rows.get(unit.id)?.selectable_quantity || 0)<1
+                  : reservations.index.quantity("unit",unit.id) > 0;
+                const unavailable = maintenanceList
+                  ? (maintenanceStock.rows.get(unit.id)?.selectable_quantity || 0)<1
+                  : reservations.index.available("unit",unit.id,
+                    (unit.status === "available" || unit.status == null) && !reserved ? 1 : 0) < 1;
                 const selected = selectedIds.has(unit.id);
 
                 return (
@@ -405,7 +413,7 @@ export default function EquipmentListUnitPicker({
                     key={unit.id}
                     type="button"
                     onClick={() => toggleUnit(unit.id)}
-                    disabled={alreadyAdded || alreadyAtRepair || unavailable || saving || (list.list_type !== "maintenance" && !reservations.ready)}
+                    disabled={loading || alreadyAdded || alreadyAtRepair || unavailable || saving || !stockReady}
                     className={`flex w-full items-center gap-3 rounded-xl border px-3 py-3 text-left transition ${
                       alreadyAdded || alreadyAtRepair
                         ? "cursor-default border-gray-100 bg-gray-50 opacity-60"
@@ -429,7 +437,7 @@ export default function EquipmentListUnitPicker({
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[11px] font-semibold text-gray-900">
                         {unitLabel(unit)}
-                        {unavailable ? <span className="ml-2 text-orange-700">{reserved ? "Reserved" : "Unavailable for these dates"}</span> : null}
+                        {unavailable && !alreadyAtRepair && !alreadyAdded ? <span className="ml-2 text-orange-700">{maintenanceList ? "Unavailable for repair" : reserved ? "Reserved" : "Unavailable for these dates"}</span> : null}
                       </span>
                       <span className="mt-0.5 block text-[9px] text-gray-400">
                         Unit {unit.unit_no ?? "—"}
@@ -441,7 +449,7 @@ export default function EquipmentListUnitPicker({
                       className={`shrink-0 rounded-full px-2 py-1 text-[8px] font-bold ${
                         alreadyAdded || alreadyAtRepair
                           ? "bg-gray-200 text-gray-500"
-                          : list.list_type === "maintenance"
+                          : maintenanceList && unit.status === "maintenance"
                             ? "bg-amber-100 text-amber-700"
                             : "bg-green-100 text-green-700"
                       }`}
@@ -450,7 +458,7 @@ export default function EquipmentListUnitPicker({
                         ? "Added"
                         : alreadyAtRepair
                           ? "At Repair"
-                        : list.list_type === "maintenance"
+                        : maintenanceList && unit.status === "maintenance"
                           ? "Maintenance"
                           : "Available"}
                     </span>
@@ -465,6 +473,10 @@ export default function EquipmentListUnitPicker({
               {error}
             </div>
           ) : null}
+          {maintenanceList && maintenanceStock.error ? <div role="alert" className="mt-3 rounded-xl bg-red-50 p-3 text-[10px] text-red-700">
+            {maintenanceStock.error}
+            <button type="button" disabled={saving} onClick={maintenanceStock.refresh} className="ml-2 font-semibold underline">Retry</button>
+          </div> : null}
         </div>
 
         </div>
@@ -472,7 +484,7 @@ export default function EquipmentListUnitPicker({
           <button
             type="button"
             onClick={() => void addSelectedUnits()}
-            disabled={saving || selectedIds.size === 0 || !canAddToList || (list.list_type !== "maintenance" && !reservations.ready)}
+            disabled={loading || saving || selectedIds.size === 0 || !canAddToList || !stockReady}
             className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-black px-4 text-[11px] font-semibold text-white transition hover:bg-gray-800 disabled:cursor-not-allowed disabled:opacity-40"
           >
             {saving ? <Loader2 size={14} className="animate-spin" /> : <PackagePlus size={14} />}

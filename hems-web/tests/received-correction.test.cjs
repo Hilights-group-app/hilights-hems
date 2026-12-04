@@ -98,7 +98,7 @@ function additionHarness(options={}) {
   const client={rpc(name,args){calls.push({name,args});return options.response||Promise.resolve({data:{...existing,requested_quantity:16,approved_quantity:16},error:null});},
     from(){const query={update(payload){updates.push(payload);return query;},insert(payload){updates.push(payload);return query;},eq(){return query;},select(){return query;},single(){return Promise.resolve({data:{...existing,requested_quantity:7,approved_quantity:0},error:null});}};return query;}};
   const deps={activeList:current,saveBusy:busy,lineReady:options.lineReady!==false,loading:false,
-    maintenanceList:false,reservations:{ready:true},canAppendDispatchedList,canManageEquipmentLists:()=>true,
+    maintenanceList:false,stockReady:true,reservations:{ready:true},canAppendDispatchedList,canManageEquipmentLists:()=>true,
     isOffline:()=>Boolean(options.offline),qty:v=>Math.max(0,Math.floor(Number(v)||0)),requested:7,available:options.available??20,
     setError:v=>{state.error=v;},setSaving:v=>{state.saving=v;},getUserId:()=>owner,
     mounted:{current:true},selectionScope:{current:{listId:current.id,owner}},target:{id:'truss',recordType:'matrix_model',displayName:'Truss',parentId:null},

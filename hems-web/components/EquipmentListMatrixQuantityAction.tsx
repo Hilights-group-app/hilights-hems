@@ -4,6 +4,7 @@ import { createListSelectionCache } from "@/lib/listSelectionCache";
 import { refreshPendingReservations, usePendingReservations } from "@/lib/usePendingReservations";
 import { availableAfterReservations } from "@/lib/pendingReservations";
 import { ReservationReadStatus } from "@/components/ReservedStockBadge";
+import { useMaintenanceStock } from "@/lib/useMaintenanceStock";
 import { receiptProgress } from "@/lib/receivedCorrection";
 import { isOffline } from "@/lib/offline";
 import Link from "next/link";
@@ -222,6 +223,8 @@ export default function EquipmentListMatrixQuantityAction({
   useEffect(()=>{if(open)void refreshPendingReservations(activeList?.id);},[open,activeList?.id]);
 
   const maintenanceList = activeList?.list_type === "maintenance";
+  const maintenanceStock = useMaintenanceStock({listId: activeList?.id || "", recordType: target.recordType, recordId: target.id}, maintenanceList && open);
+  const stockReady = maintenanceList ? maintenanceStock.ready : reservations.ready;
   const additionalMode = canAppendDispatchedList(activeList, canManageEquipmentLists());
   const progress = receiptProgress(existingLine);
   // Active additions use ONLY free extra stock, never the historical Sent total.
@@ -235,7 +238,7 @@ export default function EquipmentListMatrixQuantityAction({
           qty(target.inKsa),
       ), reservations.index.quantity(target.recordType,target.id),
         activeList?.status === "pending" ? qty(existingLine?.requested_quantity) : 0));
-  const available = maintenanceList ? physicalAvailable : reservations.index.available(
+  const available = maintenanceList ? maintenanceStock.rows.get(target.id)?.selectable_quantity || 0 : reservations.index.available(
     target.recordType,target.id,physicalAvailable,activeList?.status === "pending");
   const canUseMaintenanceList =
     !maintenanceList ||
@@ -373,7 +376,7 @@ export default function EquipmentListMatrixQuantityAction({
     if (
       !list ||
       saveBusy.current || !lineReady || loading ||
-      (!maintenanceList && !reservations.ready) ||
+      !stockReady ||
       !(
         canAppendDispatchedList(list, canManageEquipmentLists()) || list.status === "draft" ||
         (list.status === "pending" && canManageEquipmentLists())
@@ -391,7 +394,7 @@ export default function EquipmentListMatrixQuantityAction({
     if (nextQuantity > available) {
       setError(
         maintenanceList
-          ? `Only ${available} Maintenance unit${available === 1 ? " is" : "s are"} available for repair.`
+          ? `Only ${available} Available or Maintenance unit${available === 1 ? " can" : "s can"} be sent for repair.`
           : `Only ${available} unit${available === 1 ? " is" : "s are"} available.`,
       );
       return;
@@ -613,6 +616,7 @@ export default function EquipmentListMatrixQuantityAction({
 
         <div className="space-y-4 px-4 py-5 sm:px-5">
           {!maintenanceList ? <ReservationReadStatus listId={activeList?.id} /> : null}
+          {maintenanceList ? <p className="text-[10px] text-gray-500">Choose Available or Maintenance equipment. Available stock moves to Maintenance on approval.</p> : null}
           {additionalMode ? <div className="space-y-2 rounded-xl bg-blue-50 p-3 text-xs text-blue-900">
             {existingLine ? <p className="font-semibold">Sent {progress.sent} · Received {progress.received} · {progress.outside} Out</p> : null}
             <p>Add only NEW equipment being dispatched. This does not correct a previous receipt.</p>
@@ -645,7 +649,7 @@ export default function EquipmentListMatrixQuantityAction({
             </div>
           </div>
 
-          {loading ? (
+          {loading || (maintenanceList && maintenanceStock.loading) ? (
             <div className="flex items-center justify-center gap-2 py-5 text-xs text-gray-500">
               <Loader2 size={15} className="animate-spin" /> Loading quantity...
             </div>
@@ -674,6 +678,10 @@ export default function EquipmentListMatrixQuantityAction({
               {error}
             </div>
           ) : null}
+          {maintenanceList && maintenanceStock.error ? <div role="alert" className="rounded-xl bg-red-50 p-3 text-[10px] text-red-700">
+            {maintenanceStock.error}
+            <button type="button" disabled={saving} onClick={maintenanceStock.refresh} className="ml-2 font-semibold underline">Retry</button>
+          </div> : null}
           {!lineReady && !loading ? <button type="button" disabled={saving} onClick={() => {
             matrixLinesCache.invalidate(activeList.id);
             setReloadTick(value => value + 1);
@@ -682,7 +690,7 @@ export default function EquipmentListMatrixQuantityAction({
           <button
             type="button"
             onClick={() => void saveQuantity()}
-            disabled={loading || saving || !lineReady || (!maintenanceList && !reservations.ready) || requested < 1 || requested > available}
+            disabled={loading || saving || !lineReady || !stockReady || requested < 1 || requested > available}
             className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-black px-4 text-[11px] font-semibold text-white hover:bg-gray-800 disabled:cursor-not-allowed disabled:opacity-40"
           >
             {saving ? (
@@ -770,11 +778,12 @@ export default function EquipmentListMatrixQuantityAction({
             </button>
             <button
               type="button"
-              disabled={saving || !lineReady || (!maintenanceList && !reservations.ready) || currentQuantity >= available}
+              disabled={saving || !lineReady || (!maintenanceList && (!reservations.ready || currentQuantity >= available))}
               onClick={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
-                void saveQuantity(currentQuantity + 1);
+                if (maintenanceList) {setError(""); onOpen?.(); setOpen(true);}
+                else void saveQuantity(currentQuantity + 1);
               }}
               aria-label="Increase quantity"
               className="grid h-full w-6 place-items-center text-[14px] font-medium leading-none hover:bg-gray-100 disabled:opacity-30"
@@ -791,7 +800,7 @@ export default function EquipmentListMatrixQuantityAction({
       <>
         <button
           type="button"
-          disabled={saving || loading || (!maintenanceList && !reservations.ready) || available < 1}
+          disabled={saving || loading || (!maintenanceList && (!reservations.ready || available < 1))}
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();

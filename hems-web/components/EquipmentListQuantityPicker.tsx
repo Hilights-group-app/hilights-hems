@@ -4,6 +4,7 @@ import { refreshPendingReservations, usePendingReservations } from "@/lib/usePen
 import { availableAfterReservations } from "@/lib/pendingReservations";
 import { ReservationReadStatus } from "@/components/ReservedStockBadge";
 import { canManageEquipmentLists } from "@/lib/authStore";
+import { useMaintenanceStock } from "@/lib/useMaintenanceStock";
 import EquipmentListPickerOverlay from "@/components/EquipmentListPickerOverlay";
 
 import { Loader2, PackagePlus, X } from "lucide-react";
@@ -109,6 +110,8 @@ export default function EquipmentListQuantityPicker({
   const [error, setError] = useState("");
 
   const maintenanceList = list.list_type === "maintenance";
+  const maintenanceStock = useMaintenanceStock({listId: list.id, recordType: "matrix_row", recordId: row.id}, maintenanceList);
+  const stockReady = maintenanceList ? maintenanceStock.ready : reservations.ready;
   const physicalAvailable = (canAppendDispatchedList(list, canManageEquipmentLists()) ? clampQty(existingLine?.requested_quantity) : 0) + (maintenanceList
     ? Math.max(
         0,
@@ -121,7 +124,7 @@ export default function EquipmentListQuantityPicker({
           clampQty(activeAllocatedQuantity),
       ), reservations.index.quantity("matrix_row",row.id),
         list.status === "pending" ? clampQty(existingLine?.requested_quantity) : 0));
-  const availableQuantity = maintenanceList ? physicalAvailable : reservations.index.available(
+  const availableQuantity = maintenanceList ? maintenanceStock.rows.get(row.id)?.selectable_quantity || 0 : reservations.index.available(
     "matrix_row",row.id,physicalAvailable,list.status === "pending");
   const cabinetArea = cabinetAreaFromSize(row.size);
   const requestedSquareMetres = Math.max(0, Number(squareMetres) || 0);
@@ -202,7 +205,7 @@ export default function EquipmentListQuantityPicker({
   async function saveQuantity() {
     if (
       saving ||
-      (!maintenanceList && !reservations.ready) ||
+      !stockReady ||
       !(
         canAppendDispatchedList(list, canManageEquipmentLists()) || list.status === "draft" ||
         (allowPendingReview && list.status === "pending")
@@ -230,7 +233,7 @@ export default function EquipmentListQuantityPicker({
     if (nextQuantity > availableQuantity) {
       setError(
         maintenanceList
-          ? `Only ${availableQuantity} Maintenance cabinets can be sent for repair.`
+          ? `Only ${availableQuantity} Available or Maintenance cabinets can be sent for repair.`
           : `Only ${availableQuantity} cabinets are currently available.`,
       );
       return;
@@ -342,6 +345,7 @@ export default function EquipmentListQuantityPicker({
 
         <div className="space-y-4 px-4 py-5 sm:px-5">
           {!maintenanceList ? <ReservationReadStatus listId={list.id} /> : null}
+          {maintenanceList ? <p className="text-[10px] text-gray-500">Choose Available or Maintenance cabinets. Available stock moves to Maintenance on approval.</p> : null}
           <div className="grid grid-cols-3 gap-2 text-center">
             <div className="rounded-xl bg-gray-100 px-2 py-2.5">
               <div className="text-[8px] font-bold uppercase text-gray-400">Total</div>
@@ -368,7 +372,7 @@ export default function EquipmentListQuantityPicker({
               </div>
             </div>
             <div className="rounded-xl bg-green-100 px-2 py-2.5">
-              <div className="text-[8px] font-bold uppercase text-green-700">Available</div>
+              <div className="text-[8px] font-bold uppercase text-green-700">{maintenanceList ? "Can Send" : "Available"}</div>
               <div className="mt-1 text-sm font-bold text-green-800">
                 {cabinetArea > 0
                   ? `${formatSquareMetres(availableSquareMetres)} SQM`
@@ -380,7 +384,7 @@ export default function EquipmentListQuantityPicker({
             </div>
           </div>
 
-          {loading ? (
+          {loading || (maintenanceList && maintenanceStock.loading) ? (
             <div className="flex items-center justify-center gap-2 py-5 text-xs text-gray-500">
               <Loader2 size={15} className="animate-spin" />
               Loading quantity...
@@ -436,7 +440,7 @@ export default function EquipmentListQuantityPicker({
           {availableQuantity === 0 ? (
             <div className="rounded-xl bg-amber-50 px-3 py-2 text-[10px] font-medium text-amber-800">
               {maintenanceList
-                ? "No Maintenance cabinets are available for this repair list."
+                ? "No Available or Maintenance cabinets can be sent for repair."
                 : "No cabinets are currently available."}
             </div>
           ) : null}
@@ -446,6 +450,10 @@ export default function EquipmentListQuantityPicker({
               {error}
             </div>
           ) : null}
+          {maintenanceList && maintenanceStock.error ? <div role="alert" className="rounded-xl bg-red-50 p-3 text-[10px] text-red-700">
+            {maintenanceStock.error}
+            <button type="button" disabled={saving} onClick={maintenanceStock.refresh} className="ml-2 font-semibold underline">Retry</button>
+          </div> : null}
         </div>
 
         <div className="border-t border-gray-200 px-4 pb-[calc(env(safe-area-inset-bottom)+16px)] pt-3 sm:px-5 sm:pb-4">
@@ -455,7 +463,7 @@ export default function EquipmentListQuantityPicker({
             disabled={
               loading ||
               saving ||
-              (!maintenanceList && !reservations.ready) ||
+              !stockReady ||
               quantity < 1 ||
               quantity > availableQuantity ||
               cabinetArea <= 0 ||
