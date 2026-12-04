@@ -13,7 +13,7 @@ type Snapshot = { owner: string; contextId: string; rows: PendingReservation[]; 
   labels: ReturnType<typeof reservationLabelIndex>; index: ReturnType<typeof reservationIndex> };
 const EMPTY: Snapshot = { owner:"",contextId:"",rows:[],ready:false,loading:true,error:"",period:null,labels:reservationLabelIndex([]),index:reservationIndex([]) };
 type Entry = { snapshot: Snapshot; version: number; lastRead: number; running: Promise<void> | null;
-  timer?: ReturnType<typeof setTimeout>; listeners: Set<()=>void> };
+  retries: number; timer?: ReturnType<typeof setTimeout>; listeners: Set<()=>void> };
 const entries = new Map<string,Entry>();
 const selectionListeners = new Set<()=>void>();
 let selectedId="", installed=false;
@@ -21,13 +21,16 @@ let midnightTimer:ReturnType<typeof setTimeout>|undefined;
 function keyOf(id?: string | null){return id ?? selectedId;}
 function entryFor(id:string){
   let entry=entries.get(id);
-  if(!entry){entry={snapshot:{...EMPTY,contextId:id},version:0,lastRead:0,running:null,listeners:new Set()};entries.set(id,entry);}
+  if(!entry){entry={snapshot:{...EMPTY,contextId:id},version:0,lastRead:0,running:null,retries:0,listeners:new Set()};entries.set(id,entry);}
   return entry;
 }
 function emit(entry:Entry){entry.listeners.forEach(fn=>fn());}
 function ownerFor(entry:Entry){
   const owner=getUserId() || "";
-  if(entry.snapshot.owner!==owner){entry.version++;entry.lastRead=0;entry.snapshot={...EMPTY,owner,contextId:entry.snapshot.contextId};emit(entry);}
+  if(entry.snapshot.owner!==owner){
+    entry.version++;entry.lastRead=0;entry.retries=0;clearTimeout(entry.timer);entry.timer=undefined;
+    entry.snapshot={...EMPTY,owner,contextId:entry.snapshot.contextId};emit(entry);
+  }
   return owner;
 }
 function readSelection(){
@@ -46,12 +49,21 @@ function install(){
     if(event.key==="hems:user_id")invalidatePendingReservations();
   });
   const wake=()=>{
-    if(document.visibilityState!=="visible")return;
+    if(document.visibilityState!=="visible"){
+      for(const entry of entries.values()){clearTimeout(entry.timer);entry.timer=undefined;}
+      return;
+    }
+    if(isOffline())return;
     readSelection();
-    for(const [id,entry] of entries)if(entry.listeners.size&&Date.now()-entry.lastRead>15000)void refreshPendingReservations(id);
+    for(const [id,entry] of entries)if(entry.listeners.size&&(!entry.snapshot.ready||Date.now()-entry.lastRead>15000))void refreshPendingReservations(id);
   };
   window.addEventListener("focus",wake);window.addEventListener("online",wake);
   document.addEventListener("visibilitychange",wake);
+  window.addEventListener("hems:connection",()=>{
+    // Invalidate immediately on Reconnecting/Offline. Cached counters are not verification.
+    // The Online event automatically refreshes mounted contexts, using the same shared RPC.
+    invalidatePendingReservations();
+  });
   const midnight=()=>{
     clearTimeout(midnightTimer);
     const offset=4*60*60*1000,day=24*60*60*1000;
@@ -63,49 +75,73 @@ function install(){
     if([...entries.values()].some(entry=>entry.snapshot.owner!==(getUserId()||"")))invalidatePendingReservations();
   });
 }
-export async function refreshPendingReservations(contextId?:string|null){
+function transientReadFailure(failure:unknown,status:number){
+  const error=failure as {code?:string;message?:string;name?:string};
+  if([401,403].includes(status)||["22007","42501","PGRST202"].includes(error?.code||""))return false;
+  return [408,429].includes(status)||status>=500||error?.code==="57014"||
+    /Failed to fetch|fetch failed|network|timed?\s*out|timeout|AbortError/i.test(`${error?.name||""} ${error?.message||""}`);
+}
+async function refreshContext(contextId?:string|null,automatic=false){
   install();const id=keyOf(contextId),entry=entryFor(id),owner=ownerFor(entry);
-  clearTimeout(entry.timer);entry.timer=undefined;
   if(entry.running)return entry.running;
+  clearTimeout(entry.timer);entry.timer=undefined;
+  if(!automatic)entry.retries=0;
   if(!owner)return;
+  entry.snapshot={...entry.snapshot,ready:false,loading:true,error:""};emit(entry);
+  // Do not poll during a connection check. The shared connection monitor wakes us.
+  if(isOffline())return;
   const version=entry.version;
   entry.running=(async()=>{
+    let responseStatus=0;
     try{
-      if(isOffline())throw new Error("Connect online to verify reservations.");
-      const {data,error}=await createClient().rpc("hems_dated_pending_reservations",{p_list_id:id||null}).abortSignal(AbortSignal.timeout(10000));
+      const {data,error,status}=await createClient().rpc("hems_dated_pending_reservations",{p_list_id:id||null}).abortSignal(AbortSignal.timeout(10000));
+      responseStatus=status||0;
       if(owner!==getUserId()||owner!==entry.snapshot.owner||version!==entry.version)return;
       if(error)throw error;
       if(isOffline()||!data||data.version!==1||!Array.isArray(data.rows))throw new Error("Invalid reservation response.");
       const rows=data.rows as PendingReservation[];
       const labels=reservationLabelIndex(Array.isArray(data.labels?.rows)?data.labels.rows as ReservationLabel[]:[],Array.isArray(data.labels?.hidden)?data.labels.hidden:[]);
-      entry.lastRead=Date.now();entry.snapshot={owner,contextId:id,rows,ready:true,loading:false,error:"",period:data.period,labels,index:reservationIndex(rows,data.planning)};emit(entry);
+      entry.retries=0;entry.lastRead=Date.now();entry.snapshot={owner,contextId:id,rows,ready:true,loading:false,error:"",period:data.period,labels,index:reservationIndex(rows,data.planning)};emit(entry);
     }catch(failure:unknown){
       if(owner===entry.snapshot.owner&&version===entry.version){
+        const retry=!isOffline()&&entry.listeners.size>0&&document.visibilityState==="visible"&&
+          entry.retries<2&&transientReadFailure(failure,responseStatus);
         const message=(failure as {code?:string;message?:string})?.code==="22007"
           ? "Set valid start and end dates before choosing equipment."
           : "Reservations could not be checked. Retry before adding equipment.";
-        entry.snapshot={...entry.snapshot,ready:false,loading:false,error:message};emit(entry);
+        entry.snapshot={...entry.snapshot,ready:false,loading:retry||isOffline(),error:retry||isOffline()?"":message};emit(entry);
+        if(retry){
+          const delay=entry.retries++===0?1500:5000;
+          entry.timer=setTimeout(()=>{
+            entry.timer=undefined;
+            if(entry.listeners.size&&document.visibilityState==="visible"&&!isOffline())void refreshContext(id,true);
+          },delay);
+        }
       }
     }
   })().finally(()=>{
     entry.running=null;
-    if(version!==entry.version&&entry.listeners.size)void refreshPendingReservations(id);
+    if(version!==entry.version&&entry.listeners.size&&!entry.timer&&!isOffline()&&document.visibilityState==="visible")void refreshPendingReservations(id);
   });
   return entry.running;
 }
+export function refreshPendingReservations(contextId?:string|null){return refreshContext(contextId);}
 export function invalidatePendingReservations(){
   for(const [id,entry] of entries){
-    entry.version++;entry.lastRead=0;clearTimeout(entry.timer);ownerFor(entry);
-    entry.snapshot={...entry.snapshot,ready:false,loading:true};emit(entry);
-    if(entry.listeners.size)entry.timer=setTimeout(()=>void refreshPendingReservations(id),180);
-    else if(!entry.running)entries.delete(id);
+    entry.version++;entry.lastRead=0;entry.retries=0;clearTimeout(entry.timer);entry.timer=undefined;ownerFor(entry);
+    entry.snapshot={...entry.snapshot,ready:false,loading:true,error:""};emit(entry);
+    if(entry.listeners.size&&!isOffline()&&document.visibilityState==="visible")entry.timer=setTimeout(()=>void refreshPendingReservations(id),180);
+    else if(!entry.listeners.size&&!entry.running)entries.delete(id);
   }
 }
 function subscribeSelection(listener:()=>void){install();selectionListeners.add(listener);readSelection();return()=>{selectionListeners.delete(listener);};}
 function subscribeContext(id:string,listener:()=>void){
   install();const entry=entryFor(id);entry.listeners.add(listener);ownerFor(entry);
-  if(!entry.snapshot.ready||Date.now()-entry.lastRead>15000)void refreshPendingReservations(id);
-  return()=>{entry.listeners.delete(listener);};
+  if(!entry.running&&!entry.timer&&(!entry.snapshot.ready||Date.now()-entry.lastRead>15000))void refreshPendingReservations(id);
+  return()=>{
+    entry.listeners.delete(listener);
+    if(!entry.listeners.size){clearTimeout(entry.timer);entry.timer=undefined;}
+  };
 }
 export function usePendingReservations(contextId?:string|null){
   const selection=useSyncExternalStore(subscribeSelection,()=>selectedId,()=>"");
@@ -113,7 +149,7 @@ export function usePendingReservations(contextId?:string|null){
   const subscribe=useCallback((listener:()=>void)=>subscribeContext(id,listener),[id]);
   const getSnapshot=useCallback(()=>entryFor(id).snapshot,[id]);
   const state=useSyncExternalStore(subscribe,getSnapshot,()=>EMPTY),owner=getUserId()||"";
-  useEffect(()=>{const entry=entryFor(id);ownerFor(entry);if(owner&&!entry.snapshot.ready)void refreshPendingReservations(id);},[id,owner]);
+  useEffect(()=>{const entry=entryFor(id);ownerFor(entry);if(owner&&!entry.snapshot.ready&&!entry.running&&!entry.timer)void refreshPendingReservations(id);},[id,owner]);
   return state.owner===owner&&state.contextId===id?state:EMPTY;
 }
 export async function readVerifiedPendingReservations(contextId?:string|null){

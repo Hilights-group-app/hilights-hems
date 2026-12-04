@@ -4,7 +4,7 @@ import type { AuthChangeEvent, Session } from '@supabase/supabase-js';
 import { usePathname } from 'next/navigation';
 import { createClient, readBrowserSession } from '@/lib/supabase/client';
 import { getUserId } from '@/lib/authStore';
-import { connectionChanged, isOffline, offlineStore } from '@/lib/offline';
+import { connectionChanged, connectionStatus, isOffline, offlineStore, registerConnectionProbe, verifyConnection } from '@/lib/offline';
 
 function subscribe(callback: () => void) {
   window.addEventListener('hems:connection', callback);
@@ -12,11 +12,12 @@ function subscribe(callback: () => void) {
   return () => { window.removeEventListener('hems:connection', callback); window.removeEventListener('online', callback); window.removeEventListener('offline', callback); };
 }
 export function OfflineStatus() {
-  const offline = useSyncExternalStore(subscribe, isOffline, () => false);
+  const status = useSyncExternalStore(subscribe, connectionStatus, () => 'online');
+  const offline = status !== 'online', label = status === 'checking' ? 'Reconnecting…' : offline ? 'Offline' : 'Online';
   return <span
-    title={offline ? 'App is offline' : 'App is online'} aria-label={offline ? 'Offline' : 'Online'}
+    title={status === 'checking' ? 'Checking the connection. Equipment changes are paused.' : offline ? 'App is offline' : 'App is online'} aria-label={label}
     className={`shrink-0 rounded-full px-2 py-1.5 text-[10px] font-bold ${offline ? 'bg-amber-100 text-amber-800' : 'bg-emerald-50 text-emerald-700'}`}>
-    <span aria-hidden="true">● </span>{offline ? 'Offline' : 'Online'}
+    <span aria-hidden="true">● </span>{label}
   </span>;
 }
 
@@ -26,7 +27,7 @@ export default function OfflineWorkspace() {
   const [opened, setOpened] = useState(false), [toast, setToast] = useState('');
   const [pending, setPending] = useState(0), [syncing, setSyncing] = useState(false);
   useEffect(() => {
-    let alive = true, syncingNow = false, user = '', timer: ReturnType<typeof setTimeout> | undefined;
+    let alive = true, syncingNow = false, user = '';
     let countTimer: ReturnType<typeof setTimeout> | undefined;
     let storage: any;
     const snapshotVersion = new Map<string, number>();
@@ -50,13 +51,20 @@ export default function OfflineWorkspace() {
     }
     async function online() {
       // Browser online is a hint: prove the database is reachable before enabling writes.
-      try {
-        const { data: { session } } = await readBrowserSession();
-        if (!session?.user.id) { connectionChanged(false); return; }
-        const result = await client.from('profiles').select('id').eq('id', session.user.id).setHeader('x-hems-online-probe', '1').maybeSingle();
-        if (!result.error && result.data) { connectionChanged(false); await count(); }
-      } catch { /* Keep the offline workspace open and retry on focus / online. */ }
+      if (await verifyConnection() && alive) await count();
     }
+    const stopProbe = registerConnectionProbe(async signal => {
+      const cachedUser = getUserId();
+      const session = cachedUser ? null : (await readBrowserSession()).data.session;
+      if (!alive || signal.aborted) return false;
+      const id = cachedUser || session?.user.id;
+      if (!id) return true; // Signed out; normal auth/authorization still applies.
+      const result = await client.from('profiles').select('id').eq('id', id)
+        .setHeader('x-hems-online-probe', '1').abortSignal(signal).maybeSingle();
+      // Any real HTTP response proves reachability, not permission to read/write stock.
+      // Authorization errors remain errors to their callers; never replay a mutation.
+      return !signal.aborted && result.status > 0;
+    });
     async function captureDraft(id: string) {
       if (!storage || !user || isOffline() || storage.owner() !== user || !id ||
           Date.now() - (lastSnapshot.get(id) || 0) < 15000) return;
@@ -191,10 +199,11 @@ export default function OfflineWorkspace() {
     window.addEventListener('hems:connection', connection);
     const focus = () => { if (isOffline() && navigator.onLine) void online(); };
     window.addEventListener('focus', focus);
-    timer = setInterval(() => { if (navigator.onLine && isOffline()) void online(); }, 30000);
+    const visibility = () => { if (document.visibilityState === 'visible') focus(); };
+    document.addEventListener('visibilitychange', visibility);
     void prepare();
     return () => {
-      alive = false; subscription.unsubscribe(); clearInterval(timer); clearTimeout(countTimer); scheduled.forEach(clearTimeout);
+      alive = false; stopProbe(); subscription.unsubscribe(); clearTimeout(countTimer); scheduled.forEach(clearTimeout);
       clearTimeout(photoTimer); photoObserver?.disconnect(); document.removeEventListener('load', cachePhotos, true);
       window.removeEventListener('offline', offline); window.removeEventListener('online', online);
       window.removeEventListener('hems:open-offline', openWorkspace); window.removeEventListener('hems:offline-message', showMessage);
@@ -202,6 +211,7 @@ export default function OfflineWorkspace() {
       window.removeEventListener('hems:equipment-list-items-change', scheduleDraft); window.removeEventListener('hems:active-equipment-list-change', scheduleDraft);
       window.removeEventListener('hems:sync-drafts', sync); window.removeEventListener('message', message);
       window.removeEventListener('hems:connection', connection); window.removeEventListener('focus', focus);
+      document.removeEventListener('visibilitychange', visibility);
     };
   }, [client]);
   useEffect(() => {

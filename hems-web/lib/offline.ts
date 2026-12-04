@@ -1,3 +1,5 @@
+import { connectionChanged, connectionSuspected, isConfirmedOffline, isOffline } from '@/lib/connectionHealth';
+export { connectionChanged, connectionStatus, isConfirmedOffline, isOffline, registerConnectionProbe, verifyConnection } from '@/lib/connectionHealth';
 /** Local data belongs to the signed-in user; the normal route shell contains no inventory rows. */
 declare global { interface Window { HEMSOffline?: any } }
 let loading: Promise<any> | undefined;
@@ -11,7 +13,7 @@ export function offlineStore(): Promise<any> {
   }).catch(error => { loading = undefined; throw error; });
   return loading;
 }
-let disconnected = false, requestSequence = 0;
+let requestSequence = 0, lastFailure = 0, lastReachableRead = 0;
 const CACHEABLE_TABLES = new Set([
   'categories','subcategories','items','units','matrix_models','matrix_rows',
   'equipment_lists','equipment_list_items','maintenance_requests',
@@ -22,6 +24,8 @@ const CACHEABLE_RPCS = new Set([
   'hems_offline_draft_snapshot','is_equipment_list_manager',
   'hems_maintenance_user_access','hems_action_notifications',
 ]);
+// Read-only, but deliberately NEVER cached: outgoing equipment needs live reservations.
+const LIVE_READ_RPCS = new Set(['hems_dated_pending_reservations']);
 let captureQueue: Promise<void> = Promise.resolve();
 function queueCapture(task: () => Promise<unknown>) {
   captureQueue = captureQueue.catch(() => {}).then(() => new Promise<void>((resolve) => {
@@ -30,20 +34,6 @@ function queueCapture(task: () => Promise<unknown>) {
     if (typeof idle === 'function') idle(run, { timeout: 1200 });
     else window.setTimeout(run, 80);
   }));
-}
-export function isOffline() { return typeof navigator !== 'undefined' && (navigator.onLine === false || disconnected); }
-export function connectionChanged(offline: boolean) {
-  disconnected = offline;
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new Event('hems:connection'));
-    if ('serviceWorker' in navigator) {
-      const message = { type: 'hems:connection-state', offline };
-      navigator.serviceWorker.controller?.postMessage(message);
-      void navigator.serviceWorker.getRegistration('/').then(registration => {
-        registration?.active?.postMessage(message);
-      }).catch(() => {});
-    }
-  }
 }
 export const OFFLINE_MESSAGE = 'App offline. Inventory is read-only. Open Offline drafts to edit a draft; Submit requires an online connection.';
 function failure(message: string, announce = true) {
@@ -64,7 +54,8 @@ export const offlineFetch: typeof fetch = async (input, init) => {
   const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
   const project = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL!);
   if (url.origin !== project.origin) return fetch(input, init);
-  const page = location.pathname, order = Date.now() * 1000 + (requestSequence++ % 1000);
+  const requestId = ++requestSequence;
+  const page = location.pathname, order = Date.now() * 1000 + (requestId % 1000);
   const method = (init?.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
   const headers = new Headers(input instanceof Request ? input.headers : undefined);
   new Headers(init?.headers).forEach((v,k) => headers.set(k,v));
@@ -82,24 +73,29 @@ export const offlineFetch: typeof fetch = async (input, init) => {
   if (needsStore) {
     try { store = await offlineStore(); } catch { /* Online use does not depend on local storage. */ }
   }
-  const safeRead = !rest || (store ? store.readOnly(method, url.pathname) : method === 'GET' || method === 'HEAD');
-  if (isOffline() && (!safeRead || url.pathname.startsWith('/storage/v1/') && !['GET','HEAD'].includes(method))) return failure(OFFLINE_MESSAGE);
+  const safeRead = !rest || (method === 'POST' && LIVE_READ_RPCS.has(rpc)) ||
+    (store ? store.readOnly(method, url.pathname) : method === 'GET' || method === 'HEAD');
+  if (isOffline() && (!safeRead || url.pathname.startsWith('/storage/v1/') && !['GET','HEAD'].includes(method)))
+    return failure(isConfirmedOffline() ? OFFLINE_MESSAGE : 'Reconnecting. Wait for the connection and live availability check before changing equipment.');
   if (rest && !safeRead && user && store?.owner() === user) {
     const pending = (await store.all(user, 'draft:').catch(() => [])).some((draft: any) => draft.dirty);
     if (pending && ['equipment_lists','equipment_list_items','hems_reorder_draft_items','hems_edit_custom_draft_item','hems_add_ksa_units','hems_add_ksa_item','hems_share_equipment_draft'].includes(url.pathname.split('/').pop() || '')) {
       return failure('Offline draft changes are waiting. Sync drafts before editing or submitting lists online.');
     }
   }
-  if (rest && method === 'GET' && isOffline() && !probe) {
+  if (rest && method === 'GET' && isConfirmedOffline() && !probe) {
     const cached = user && store?.owner() === user ? await store.get(user, store.queryKey(url, headers.get('accept'), headers.get('range'))).catch(() => null) : null;
     return cached ? new Response(JSON.stringify(cached.data), { status: 200, headers: { 'Content-Type': 'application/json', 'X-HEMS-Offline': '1' } }) : failure('This data is not saved on this device. Open it online first.', false);
   }
-  if (rest && method === 'POST' && safeRead && isOffline() && !probe) return failure('This live read requires an online connection.', false);
+  if (rest && method === 'POST' && safeRead && isConfirmedOffline() && !probe) return failure('This live read requires an online connection.', false);
   let response: Response;
   try { response = await fetch(input, init); }
   catch (error) {
-    if (init?.signal?.aborted || error instanceof DOMException && error.name === 'AbortError') throw error;
-    if (rest) connectionChanged(true);
+    const signal = init?.signal || (input instanceof Request ? input.signal : undefined);
+    if (signal?.aborted || error instanceof DOMException && ['AbortError','TimeoutError'].includes(error.name)) throw error;
+    if (rest && !probe && requestId > lastReachableRead) {
+      lastFailure = Math.max(lastFailure, requestId); connectionSuspected();
+    }
     // Never retry a mutation: the server may already have committed it.
     if (rest && method === 'GET' && user && store?.owner() === user) {
       const cached = await store.get(user, store.queryKey(url, headers.get('accept'), headers.get('range'))).catch(() => null);
@@ -108,6 +104,13 @@ export const offlineFetch: typeof fetch = async (input, init) => {
     throw error;
   }
   // A server error is not an offline signal. Never replace 401/403/500 with stale success.
+  // Only a real read issued AFTER the failed request can clear the write guard.
+  // Probe completion is handled by the monitor, not by its fetch headers arriving.
+  if (rest && safeRead && requestId > lastFailure &&
+      !(init?.signal || (input instanceof Request ? input.signal : undefined))?.aborted) {
+    lastReachableRead = Math.max(lastReachableRead, requestId);
+    if (!probe && isOffline() && !isConfirmedOffline()) connectionChanged(false);
+  }
   if (rest && response.ok && user && store && store.owner() === user) {
     if (cacheableRead) {
       const clone = response.clone();
