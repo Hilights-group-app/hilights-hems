@@ -25,7 +25,7 @@ test('one-page PDF has the real Hilights logo, current month, vector text and co
  assert.equal(b.trace.images.length,1);assert.equal(b.trace.images[0].args[0],logo);
  assert.ok(b.trace.text.some(t=>t.args[0]==='EVENT SCHEDULE'));assert.ok(b.trace.text.some(t=>t.args[0]==='December 2026'));
  assert.ok(b.trace.text.some(t=>t.args[0].includes('04 Dec 2026, 12:30')));assert.equal(JSON.stringify(data),before);
- assert.ok(b.trace.text.some(t=>t.args[0]==='Dubai Exhibition'));assert.ok(b.trace.text.some(t=>t.args[0]==='Eventum'));
+ assert.ok(b.trace.text.some(t=>t.args[0].startsWith('Dubai Exhibition')));assert.ok(b.trace.text.some(t=>t.args[0]==='Eventum · Dry Hire'));
  assert.ok(b.trace.text.some(t=>t.args[0].includes('Dismantling')));
  const page=result.pdf.internal.pageSize;assert.ok(page.getWidth()>page.getHeight());assert.ok(Math.abs(page.getWidth()-420)<1);
 });
@@ -39,7 +39,7 @@ test('4/5/6-week and leap months keep every real date on one page without clippi
   const w=pdf.internal.pageSize.getWidth(),h=pdf.internal.pageSize.getHeight();
   for(const {args:[x,y,width,height]}of b.trace.rects)assert.ok(x>=11.9&&y>=0&&x+width<=w-11.8&&y+height<h-16,JSON.stringify([x,y,width,height]));
   for(const {args:[value,x,y]}of b.trace.text)assert.ok(x>=11.9&&x<=w-11.8&&y>0&&y<h,`${value}: ${x},${y}`);
-  assert.ok(b.trace.text.some(t=>t.args[0]==='Last day event'));
+  assert.ok(b.trace.text.some(t=>t.args[0].startsWith('Last day event')));
  }
 });
 
@@ -47,7 +47,7 @@ test('PDF honours desktop type filter and preserves shared-day phases, timing an
  const b=builder(),model=b.buildSchedulePdfModel(input()),week=model.weeks.find(w=>w.bars.some(bar=>bar.phase==='dismantling'));
  const phases=week.bars.filter(bar=>bar.startDate==='2026-12-04');assert.equal(phases.length,2);assert.equal(phases[0].lane,phases[1].lane);assert.equal(phases[0].endFraction,phases[1].startFraction);
  const result=await b.makeEventSchedulePdf(input({type:'dry_hire'}),new AbortController().signal,async()=>logo);
- assert.match(result.fileName,/Dry Hire/);assert.ok(b.trace.text.some(t=>t.args[0]==='Eventum'));assert.ok(!b.trace.text.some(t=>t.args[0]==='Dubai Exhibition'));
+ assert.match(result.fileName,/Dry Hire/);assert.ok(b.trace.text.some(t=>t.args[0]==='Eventum · Dry Hire'));assert.ok(!b.trace.text.some(t=>t.args[0].startsWith('Dubai Exhibition')));
  const dark=b.schedulePdfRgb(lanes.calendarPhaseStyle('expo','show').backgroundColor),light=b.schedulePdfRgb(lanes.calendarPhaseStyle('expo','setup').backgroundColor);
  assert.ok(dark.every((c,i)=>c<light[i]));assert.deepEqual([...b.schedulePdfRgb('#fff')],[255,255,255]);
 });

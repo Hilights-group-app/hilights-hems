@@ -25,7 +25,7 @@ const CACHEABLE_RPCS = new Set([
   'hems_maintenance_user_access','hems_action_notifications',
 ]);
 // Read-only, but deliberately NEVER cached: outgoing equipment needs live reservations.
-const LIVE_READ_RPCS = new Set(['hems_dated_pending_reservations']);
+const LIVE_READ_RPCS = new Set(['hems_dated_pending_reservations','hems_calendar_dry_hire_lists']);
 let captureQueue: Promise<void> = Promise.resolve();
 function queueCapture(task: () => Promise<unknown>) {
   captureQueue = captureQueue.catch(() => {}).then(() => new Promise<void>((resolve) => {

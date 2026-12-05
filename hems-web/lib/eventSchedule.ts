@@ -33,6 +33,14 @@ export const SCHEDULE_PAGE_SIZE = 200;
 export const SCHEDULE_MAX_PER_TYPE = 2000;
 export const SCHEDULE_STATUSES: EquipmentListStatus[] = ["draft", "pending", "active", "partially_returned", "closed"];
 
+/** Only submitted Dry Hire lists join the otherwise independent manual agenda. */
+export function submittedHireScheduleRecords(records:ScheduleRecord[]):ScheduleRecord[]{
+  const unique=new Map<string,ScheduleRecord>();
+  for(const record of records)if(record.list_type==="dry_hire"&&["pending","active","partially_returned","closed"].includes(record.status))
+    unique.set(record.id,{...record,calendar_event_id:null});
+  return [...unique.values()];
+}
+
 /** Date-only values stay on their written calendar day, irrespective of device TZ. */
 export function scheduleDate(value: string | null | undefined): string | null {
   if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;

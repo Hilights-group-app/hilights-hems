@@ -301,6 +301,26 @@ a.location:hover { color: #a81524; text-decoration: underline; }
 .summaryMeta { overflow-wrap: anywhere; }
 .summaryDate { display: flex; align-items: flex-start; gap: .3rem; margin-top: .1rem; text-align: left; }
 .summaryDate svg { flex-shrink: 0; margin-top: .1rem; }
+.sidebarTypeSwitch { position: sticky; top: 0; z-index: 4; display: flex; gap: .2rem; padding: .2rem; margin-bottom: .55rem; border: 1px solid #e1e4e9; border-radius: .55rem; background: #f3f4f6; }
+.sidebarTypeSwitch button { flex: 1; min-width: 0; min-height: 2rem; padding: .3rem .35rem; border: 1px solid transparent; border-radius: .4rem; background: transparent; color: #596476; font-size: .6875rem; font-weight: 600; cursor: pointer; }
+.sidebarTypeSwitch button[aria-pressed="true"] { border-color: #f0c8cc; background: #fff; color: #b21728; box-shadow: 0 1px 4px rgb(197 27 39 / .09); }
+.sidebarEvent { min-width: 0; border: 1px solid transparent; border-radius: .55rem; }
+.sidebarEvent[open] { border-color: #e1e4e9; background: #fff; }
+.eventSummary { display: flex; flex-direction: row; align-items: flex-start; gap: .4rem; width: 100%; margin: .15rem 0; list-style: none; }
+.eventSummary::-webkit-details-marker { display: none; }
+.eventSummary::marker { content: ""; }
+.eventSummaryText { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: .2rem; }
+.eventSummaryChevron { flex-shrink: 0; margin-top: .15rem; color: #697386; transition: transform .15s; }
+.sidebarEvent[open] .eventSummaryChevron { transform: rotate(180deg); }
+.inlineEventDetails { padding: 0 .35rem .25rem; }
+.panel .inlineEntry { margin: 0; padding: .55rem .3rem .35rem; border: 0; border-top: 1px solid #e1e4e9; border-radius: 0; }
+.scheduleIconButton { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 1.8rem; min-height: 1.8rem; margin-left: auto; padding: .25rem; border: 1px solid #dce0e7; border-radius: .4rem; background: #fff; color: #a81524; cursor: pointer; }
+.scheduleIconButton:disabled { opacity: .5; cursor: not-allowed; }
+.panel summary:focus-visible { outline: 2px solid #c51b27; outline-offset: 2px; }
+@media (max-width: 639px) {
+  .sidebarTypeSwitch button { min-height: 2.5rem; }
+  .scheduleIconButton { width: 2.5rem; min-height: 2.5rem; }
+}
 .dayDetails summary { list-style: none; cursor: pointer; }
 .dayDetails summary::-webkit-details-marker { display: none; }
 .dayDetails summary::after { content: "+"; color: #697386; }
@@ -374,6 +394,43 @@ a.location:hover { color: #a81524; text-decoration: underline; }
   .spanningBar strong { font-size: .625rem; }
   .spanningBar small { font-size: .5625rem; }
   .calendarFoot > span:last-child { display: none; }
+}
+
+/* Laptop grid only: slightly quieter text without shrinking dates' hit areas,
+   changing row geometry, or touching the phone calendar/sidebar typography. */
+@media (min-width: 1280px) {
+  .page:not([data-phone-calendar="true"]) .monthGrid .spanningBar strong {
+    font-size: .5625rem;
+    font-weight: 600;
+  }
+  .page:not([data-phone-calendar="true"]) .monthGrid .spanningBar small,
+  .page:not([data-phone-calendar="true"]) .monthGrid .more {
+    font-size: .5rem;
+  }
+  .page:not([data-phone-calendar="true"]) .monthGrid .weekdays,
+  .page:not([data-phone-calendar="true"]) .monthGrid .dayNumber {
+    font-size: .625rem;
+  }
+}
+
+/* Compact laptop rows: four event lanes fit inside the old three-lane minimum.
+   Capacity is selected by the same responsive layout as the desktop sidebars. */
+.page:not([data-phone-calendar="true"]) .monthGrid[data-calendar-capacity="4"] .calendarWeek {
+  grid-template-rows: 20px repeat(var(--calendar-lanes),22px) minmax(14px,1fr);
+  min-height: max(78px,calc(34px + var(--calendar-lanes)*22px));
+}
+.page:not([data-phone-calendar="true"]) .monthGrid[data-calendar-capacity="4"] .spanningBar {
+  min-height: 0;
+  padding-block: 0;
+  line-height: 1.05;
+}
+.page:not([data-phone-calendar="true"]) .monthGrid[data-calendar-capacity="4"] .spanningBar strong {
+  font-size: .5625rem;
+  font-weight: 600;
+}
+.page:not([data-phone-calendar="true"]) .monthGrid[data-calendar-capacity="4"] .spanningBar small {
+  margin-top: 0;
+  font-size: .5rem;
 }
 
 /* Phone Month stays inside the available app viewport, even for six busy weeks.

@@ -1,18 +1,17 @@
 "use client";
 
 import { useMemo,type CSSProperties,type KeyboardEvent } from "react";
-import { calendarSliceLabel, layoutCalendarEventWeeks } from "@/lib/calendarMonthLayout";
-import { calendarPhaseEntry, calendarPhaseStyle } from "@/lib/calendarEventLanes";
+import { calendarGridLabel, layoutCalendarGridWeeks, calendarPhaseStyle } from "@/lib/calendarEventLanes";
 import { scheduleDateLabel,type ScheduleEntry } from "@/lib/eventSchedule";
 import styles from "./EventSchedule.module.css";
 
-export default function CalendarMonthGrid({entries,days,month,selected,today,showData,loading,byDay,onSelect,onKeyDown,onDayRef}:{
+export default function CalendarMonthGrid({entries,days,month,selected,today,showData,loading,byDay,onSelect,onSelectEntry,onKeyDown,onDayRef,maxLanes=3}:{
   entries:ScheduleEntry[];days:string[];month:string;selected:string;today:string;showData:boolean;loading:boolean;
   byDay:Map<string,ScheduleEntry[]>;onSelect:(date:string)=>void;onKeyDown:(event:KeyboardEvent<HTMLButtonElement>,day:string)=>void;
-  onDayRef:(day:string,node:HTMLButtonElement|null)=>void;
+  onDayRef:(day:string,node:HTMLButtonElement|null)=>void;maxLanes?:number;onSelectEntry?:(entryId:string,date:string)=>void;
 }){
-  const weeks=useMemo(()=>layoutCalendarEventWeeks(showData?entries.map(calendarPhaseEntry):[],days),[entries,days,showData]);
-  return <div className={styles.monthGrid} style={{"--calendar-weeks":weeks.length} as CSSProperties} aria-busy={loading}>
+  const weeks=useMemo(()=>layoutCalendarGridWeeks(showData?entries:[],days,maxLanes),[entries,days,showData,maxLanes]);
+  return <div className={styles.monthGrid} data-calendar-capacity={maxLanes} style={{"--calendar-weeks":weeks.length} as CSSProperties} aria-busy={loading}>
     <div className={styles.weekdays} aria-hidden="true">{["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map(day=><span key={day}>{day}</span>)}</div>
     <div className={styles.calendarWeeks}>{weeks.map(week=><div key={week.days[0]} data-calendar-week={week.days[0]} data-calendar-lanes={Math.max(1,week.lanes)} className={styles.calendarWeek} style={{"--calendar-lanes":Math.max(1,week.lanes)} as CSSProperties}>
       {week.days.map((date,column)=>{
@@ -35,8 +34,8 @@ export default function CalendarMonthGrid({entries,days,month,selected,today,sho
           let date=bar.startDate;
           if(event.detail>0){const rect=event.currentTarget.getBoundingClientRect();if(rect.width>0){const column=bar.start+Math.min(bar.end-bar.start,Math.max(0,Math.floor((event.clientX-rect.left)/rect.width*(bar.end-bar.start+1))));date=week.days[column];}}
           else if(selected>=bar.startDate&&selected<=bar.endDate)date=selected;
-          onSelect(date);
-        }}><strong>{bar.title}<span> · {calendarSliceLabel(bar)}</span></strong>{bar.timing?<small>{bar.timing}</small>:null}</button>)}
+          if(onSelectEntry)onSelectEntry(bar.entryId,date);else onSelect(date);
+        }}><strong>{calendarGridLabel(bar)}</strong>{bar.timing?<small>{bar.timing}</small>:null}</button>)}
       {Object.entries(week.hidden).map(([date,count])=><button key={date} type="button" className={styles.more} style={{gridColumn:week.days.indexOf(date)+1,gridRow:"-2 / -1"}} onClick={()=>onSelect(date)} aria-label={`${count} more schedule entries on ${scheduleDateLabel(date)}`}>+{count} more</button>)}
     </div>)}</div>
   </div>;

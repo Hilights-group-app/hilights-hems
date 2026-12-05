@@ -1550,7 +1550,7 @@ export default function EquipmentListDetailsClient({
     try{await refreshListAndItems(()=>!samePage());}catch{if(samePage())setError("Reopen this list to check the latest Missing / Received totals before another change.");}
   }
 
-  async function refreshAfterEventHeader(saved: boolean,fields?:Partial<Pick<EquipmentList,"event_name"|"venue"|"client_company"|"pickup_date"|"return_date">>) {
+  async function refreshAfterEventHeader(saved: boolean,fields?:Partial<Pick<EquipmentList,"event_name"|"venue"|"client_company"|"pickup_date"|"return_date"|"setup_date"|"dismantling_date">>) {
     const owner=getUserId(),samePage=()=>dispatchContext.current.listId===listId&&getUserId()===owner;
     setError("");
     if(fields){listReadVersion.current++;setList(current=>current&&current.id===listId?{...current,...fields}:current);}

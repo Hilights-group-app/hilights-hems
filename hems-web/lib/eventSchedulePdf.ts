@@ -1,6 +1,6 @@
-import {filterScheduleEntries,scheduleDateLabel,scheduleIncludes,scheduleMonthDays,scheduleMonthLabel,type ScheduleEntry} from "./eventSchedule";
-import {layoutCalendarEventWeeks,visibleCalendarDays} from "./calendarMonthLayout";
-import {calendarPhaseEntry,calendarPhaseStyle} from "./calendarEventLanes";
+import {filterScheduleEntries,scheduleDateLabel,scheduleMonthDays,scheduleMonthLabel,type ScheduleEntry} from "./eventSchedule";
+import {visibleCalendarDays} from "./calendarMonthLayout";
+import {layoutCalendarGridWeeks,calendarGridIncludes,calendarGridLabel,calendarPhaseStyle} from "./calendarEventLanes";
 
 export type EventSchedulePdfInput={entries:ScheduleEntry[];month:string;type:string;updatedAt:number;generatedAt:Date};
 type RGB=[number,number,number];
@@ -26,8 +26,8 @@ export function buildSchedulePdfModel(input:EventSchedulePdfInput){
   const entries=filterScheduleEntries(input.entries,input.type,"all","");
   // A3 landscape: fixed one-page grid; overflow is explicit, never silently lost.
   const weekHeight=218/(days.length/7),maxLanes=Math.max(3,Math.min(8,Math.floor((weekHeight-10)/5.8)));
-  const weeks=layoutCalendarEventWeeks(entries.map(calendarPhaseEntry),days,maxLanes);
-  const eventCount=entries.filter(entry=>days.some(day=>day.startsWith(input.month)&&scheduleIncludes(entry,day))).length;
+  const weeks=layoutCalendarGridWeeks(entries,days,maxLanes);
+  const eventCount=entries.filter(entry=>days.some(day=>day.startsWith(input.month)&&calendarGridIncludes(entry,day))).length;
   return{days,weeks,weekHeight,monthLabel,eventCount,entries,
     scopeLabel:input.type==="local_event"?"Local Event":input.type==="dry_hire"?"Dry Hire":"All types",
     summarized:weeks.some(week=>Object.keys(week.hidden).length>0)};
@@ -58,7 +58,7 @@ export async function makeEventSchedulePdf(input:EventSchedulePdfInput,signal:Ab
   pdf.setFont("helvetica","bold");pdf.setFontSize(16);pdf.setTextColor(...INK);pdf.text("EVENT SCHEDULE",left,37);
   pdf.setFontSize(23);pdf.text(model.monthLabel,right,22,{align:"right"});
   pdf.setFont("helvetica","normal");pdf.setFontSize(9);pdf.setTextColor(...MUTED);
-  pdf.text(`${model.scopeLabel}  |  ${model.eventCount} planned ${model.eventCount===1?"event":"events"}  |  Dubai`,right,30,{align:"right"});
+  pdf.text(`${model.scopeLabel}  |  ${model.eventCount} ${model.eventCount===1?"event":"events"}  |  Dubai`,right,30,{align:"right"});
   if(input.updatedAt>0){
     pdf.setFontSize(7);
     pdf.text(`Updated ${new Intl.DateTimeFormat("en-GB",{day:"2-digit",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit",timeZone:"Asia/Dubai"}).format(new Date(input.updatedAt))}`,right,36,{align:"right"});
@@ -95,9 +95,9 @@ export async function makeEventSchedulePdf(input:EventSchedulePdfInput,signal:Ab
       const colour=calendarPhaseStyle(entriesById.get(bar.entryId)||bar.entryId,bar.phase);
       pdf.setFillColor(...schedulePdfRgb(colour.backgroundColor));pdf.roundedRect(x,by,w,h,.6,.6,"F");
       pdf.setTextColor(...schedulePdfRgb(colour.color));pdf.setFont("helvetica","bold");pdf.setFontSize(7.5);
-      pdf.text(fit(bar.title,w-1.8),x+.9,by+2.5);
+      pdf.text(fit(calendarGridLabel(bar,false),w-1.8),x+.9,by+2.5);
       pdf.setFont("helvetica","normal");pdf.setFontSize(6.2);
-      pdf.text(fit(`${bar.label}${bar.timing?` | ${bar.timing}`:""}`,w-1.8),x+.9,by+4.9);
+      if(bar.timing)pdf.text(fit(bar.timing,w-1.8),x+.9,by+4.9);
     }
     for(const [date,count]of Object.entries(week.hidden)){
       const column=week.days.indexOf(date);pdf.setTextColor(...MUTED);pdf.setFont("helvetica","bold");pdf.setFontSize(6.8);

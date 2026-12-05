@@ -57,7 +57,7 @@ test('calendar filters follow the same linked list for type AND status, not unre
 
 const loader=compile('lib/calendarEventData.ts',{'@/lib/calendarEvents':events,'@/lib/eventSchedule':schedule,'@/lib/calendarDailySchedule':daily}).loadCalendarSchedule;
 function clientFixture({lists=[],plans=[],days=[],fail}={}){
- const calls=[];const client={from(table){const call={table,methods:[]};calls.push(call);const q=new Proxy({}, {get(_,name){return(...args)=>{call.methods.push([name,...args]);if(name!=='abortSignal')return q;
+ const calls=[];const client={rpc(name,params){const call={table:'rpc:'+name,methods:[],params};calls.push(call);return {abortSignal(signal){call.signal=signal;const error=fail?.(call);return Promise.resolve({data:error?null:lists.filter(row=>row.list_type==='dry_hire'&&['pending','active','partially_returned','closed'].includes(row.status)&&row.pickup_date<=params.p_end_date&&row.return_date>=params.p_start_date).sort((a,b)=>a.id.localeCompare(b.id)).slice(params.p_offset,params.p_offset+params.p_limit),error});}};},from(table){const call={table,methods:[]};calls.push(call);const q=new Proxy({}, {get(_,name){return(...args)=>{call.methods.push([name,...args]);if(name!=='abortSignal')return q;
  call.signal=args[0];const failure=fail?.(call);if(failure)return Promise.resolve({data:null,error:failure});
  const method=key=>call.methods.find(([name])=>name===key)?.slice(1),membership=key=>call.methods.find(([name,column])=>name==='in'&&column===key)?.[2];
  let data=table==='equipment_lists'?[...lists]:table==='hems_calendar_event_days'?[...days]:[...plans];
@@ -73,32 +73,32 @@ function clientFixture({lists=[],plans=[],days=[],fail}={}){
  const take=method('range');if(take)data=data.slice(take[0],take[1]+1);return Promise.resolve({data,error:null});};}});return q;}};
  return{client,calls};
 }
-test('standalone loader reads calendar metadata only, even with old linked and unlinked lists present',async()=>{
+test('loader keeps Local Event lists independent and reads only submitted Dry Hire metadata',async()=>{
  const f=clientFixture({lists:[list('one',{calendar_event_id:'plan'}),list('unlinked-visible',{calendar_event_id:null})],plans:[event()]});
  const result=await loader(f.client,range,new AbortController().signal);
- assert.equal(result.events.length,1);assert.equal(result.planningReady,true);assert.equal('records' in result,false);
+ assert.equal(result.events.length,1);assert.equal(result.planningReady,true);assert.deepEqual(result.records,[]);
  assert.equal(schedule.mergeScheduleEvents([],result.events).length,1);
- assert.ok(f.calls.every(call=>call.table==='hems_calendar_events'));
+ assert.ok(f.calls.every(call=>['hems_calendar_events','rpc:hems_calendar_dry_hire_lists'].includes(call.table)));
  assert.ok(f.calls.every(call=>!JSON.stringify(call.methods).includes('calendar_event_id')));
 });
 test('equipment-list dates cannot pull an agenda event from outside the visible window',async()=>{
  const f=clientFixture({lists:[list('one',{calendar_event_id:'plan'})],plans:[event('plan',{start_date:'2027-02-01',end_date:'2027-02-05'})]});
  const result=await loader(f.client,range,new AbortController().signal);
- assert.equal(result.events.length,0);assert.equal(f.calls.length,1);
+ assert.equal(result.events.length,0);assert.equal(f.calls.length,2);
  assert.ok(!f.calls.some(call=>call.methods.some(([name,column])=>name==='in'&&column==='id')));
 });
 test('saved agenda dates and identity stay unchanged, with no linked-list expansion',async()=>{
  const f=clientFixture({lists:[list('later',{calendar_event_id:'plan',setup_date:'2027-02-01',dismantling_date:'2027-02-02'})],plans:[event()]});
  const result=await loader(f.client,range,new AbortController().signal);
  const [entry]=schedule.mergeScheduleEvents([],result.events);assert.equal(entry.id,'event:plan');assert.deepEqual(entry.linkedLists,[]);
- assert.equal(entry.start,'2026-12-07');assert.equal(entry.end,'2026-12-12');assert.equal(f.calls.length,1);
+ assert.equal(entry.start,'2026-12-07');assert.equal(entry.end,'2026-12-12');assert.equal(f.calls.length,2);
 });
 test('planning pagination continues beyond 200; absent schema never falls back to equipment lists',async()=>{
  const f=clientFixture({plans:Array.from({length:217},(_,i)=>event(String(i)))});
  const result=await loader(f.client,range,new AbortController().signal);assert.equal(result.events.length,217);assert.equal(result.truncated,false);
  const missing=clientFixture({lists:[list()],fail:call=>call.table==='hems_calendar_events'?{code:'42P01'}:call.methods.some(([name,value])=>name==='select'&&value.includes('calendar_event_id'))?{code:'42703'}:null});
  const old=await loader(missing.client,range,new AbortController().signal);assert.deepEqual(old.events,[]);assert.equal(old.planningReady,false);assert.match(old.setupNotice,/event-schedule-layout.sql/);
- assert.ok(missing.calls.every(call=>call.table==='hems_calendar_events'));
+ assert.ok(missing.calls.every(call=>['hems_calendar_events','rpc:hems_calendar_dry_hire_lists'].includes(call.table)));
 });
 test('network / permission errors are not treated as absent setup and aborted reads never return stale data',async()=>{
  const f=clientFixture({fail:()=>({code:'42501'})});await assert.rejects(loader(f.client,range,new AbortController().signal));
@@ -106,7 +106,7 @@ test('network / permission errors are not treated as absent setup and aborted re
 });
 test('standalone reads retain bounded pagination and report incomplete events or timing explicitly',async()=>{
  const many=clientFixture({plans:Array.from({length:2001},(_,index)=>event('event-'+index))});
- const capped=await loader(many.client,range,new AbortController().signal);assert.equal(capped.events.length,2000);assert.equal(capped.truncated,true);assert.equal(many.calls.length,10);
+ const capped=await loader(many.client,range,new AbortController().signal);assert.equal(capped.events.length,2000);assert.equal(capped.truncated,true);assert.equal(many.calls.filter(call=>call.table==='hems_calendar_events').length,10);
  const timed=clientFixture({plans:[event('plan',{schedule_mode:'daily'})],days:Array.from({length:6001},(_,index)=>({id:'day-'+index,event_id:'plan',event_date:'2026-12-01',phase:'show'}))});
  const rows=await loader(timed.client,range,new AbortController().signal);assert.equal(rows.days.length,6000);assert.equal(rows.truncated,true);assert.equal(timed.calls.filter(call=>call.table==='hems_calendar_event_days').length,30);
 });
@@ -116,6 +116,28 @@ test('timing reads include only loaded manual events and invalid ranges never is
  for(const value of [{start:'bad',end:range.end},{start:range.end,end:range.start}]){
   const empty=clientFixture();await assert.rejects(loader(empty.client,value,new AbortController().signal));assert.equal(empty.calls.length,0);
  }
+});
+test('submitted Dry Hires appear inclusively from Pickup to Return; drafts/cancelled/Local Event lists stay out',async()=>{
+ const hires=['draft','pending','active','partially_returned','closed','cancelled'].map(status=>list(status,{list_type:'dry_hire',status,client_company:'Eventum',pickup_date:'2026-12-07',return_date:'2026-12-12'}));
+ const f=clientFixture({plans:[event('manual')],lists:[...hires,list('local-only')]});
+ const result=await loader(f.client,range,new AbortController().signal);
+ assert.deepEqual(result.records.map(row=>row.id).sort(),['active','closed','partially_returned','pending']);
+ const entries=schedule.mergeScheduleEvents(result.records,result.events);
+ for(const record of result.records){const entry=entries.find(row=>row.id===record.id);assert.equal(entry.title,'Eventum');assert.ok(schedule.scheduleIncludes(entry,'2026-12-07'));assert.ok(schedule.scheduleIncludes(entry,'2026-12-12'));assert.ok(!schedule.scheduleIncludes(entry,'2026-12-13'));}
+ assert.equal(f.calls.filter(call=>call.table.startsWith('rpc:')).length,1);assert.ok(!f.calls.some(call=>call.table==='equipment_list_items'||call.table==='profiles'||call.table==='equipment_lists'));
+});
+test('old list links never mutate manual agenda dates or merge separate Dry Hires with the same company',async()=>{
+ const make=id=>list(id,{list_type:'dry_hire',status:'pending',calendar_event_id:'manual',client_company:'Eventum',pickup_date:'2026-12-01',return_date:'2026-12-20'});
+ const result=await loader(clientFixture({plans:[event('manual')],lists:[make('hire-a'),make('hire-b')]}).client,range,new AbortController().signal);
+ const entries=schedule.mergeScheduleEvents(result.records,result.events);assert.equal(entries.length,3);
+ const manual=entries.find(row=>row.id==='event:manual');assert.deepEqual(manual.linkedLists,[]);assert.equal(manual.start,'2026-12-07');assert.ok(result.records.every(row=>row.calendar_event_id===null));
+ assert.equal(schedule.submittedHireScheduleRecords([...result.records,...result.records]).length,2,'page overlap cannot duplicate a list identity');
+});
+test('Dry Hire projection paginates independently and its failures never masquerade as an empty successful calendar',async()=>{
+ const lists=Array.from({length:217},(_,i)=>list(String(i),{list_type:'dry_hire',status:'pending',pickup_date:'2026-12-07',return_date:'2026-12-12'}));
+ const f=clientFixture({lists});const result=await loader(f.client,range,new AbortController().signal);assert.equal(result.records.length,217);assert.equal(result.truncated,false);
+ assert.deepEqual(f.calls.filter(call=>call.table.startsWith('rpc:')).map(call=>call.params.p_offset),[0,200]);
+ for(const code of ['42501','PGRST202','42P01'])await assert.rejects(loader(clientFixture({plans:[event()],fail:call=>call.table.startsWith('rpc:')?{code}:null}).client,range,new AbortController().signal));
 });
 test('daily loader paginates date-scoped timing rows including overnight carryover, with no per-day or photo requests',async()=>{
  const days=Array.from({length:217},(_,index)=>({event_id:'plan-'+index,event_date:'2026-12-01',phase:'show',start_time:null,end_time:null,end_next_day:false}));

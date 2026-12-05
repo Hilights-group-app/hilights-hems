@@ -141,7 +141,7 @@ function hookHarness(options = {}) {
   const react = reactHarness(), win = emitter(), doc = { ...emitter(), visibilityState: 'visible' };
   const calls = [], pendingQueues = new Set(); let auth, unsubscribed = false, offline = false, currentRange = range;
   win.setTimeout = setTimeout; win.clearTimeout = clearTimeout;
-  const client = { auth: { onAuthStateChange(fn) { auth = fn; return { data: { subscription: { unsubscribe() { unsubscribed = true; } } } }; } }, from(table) {
+  const client = { rpc(name,params) { const call={table:'rpc:'+name,methods:[],params};calls.push(call);return{abortSignal:signal=>{call.signal=signal;return Promise.resolve({data:[],error:null});}}; }, auth: { onAuthStateChange(fn) { auth = fn; return { data: { subscription: { unsubscribe() { unsubscribed = true; } } } }; } }, from(table) {
     const call = { table, methods: [] }; calls.push(call);
     const query = new Proxy({}, { get(_, name) { return (...args) => {
       call.methods.push([name, ...args]);
@@ -169,8 +169,8 @@ function hookHarness(options = {}) {
 test('actual hook waits for auth, reads calendar RLS metadata only, scopes by window and never writes', async () => {
   const app = hookHarness(); assert.equal(app.render().authReady, false); await app.flush(); assert.equal(app.calls.length, 0);
   app.auth('owner'); app.render(); await app.flush(); const state = app.render();
-  assert.equal(state.events.length, 1); assert.equal('records' in state,false);assert.equal(state.loading, false); assert.equal(app.calls.length, 1);
-  for (const call of app.calls) {
+  assert.equal(state.events.length, 1); assert.deepEqual(state.records,[]);assert.equal(state.loading, false); assert.equal(app.calls.length, 2);
+  for (const call of app.calls.filter(call=>call.table==='hems_calendar_events')) {
     assert.equal(call.table, 'hems_calendar_events');
     assert.deepEqual(call.methods.find(([key]) => key === 'select'), ['select', require('../lib/calendarDailySchedule.ts').CALENDAR_DETAIL_EVENT_SELECT]);
     assert.deepEqual(call.methods.find(([key]) => key === 'range'), ['range', 0, 199]);
@@ -179,7 +179,7 @@ test('actual hook waits for auth, reads calendar RLS metadata only, scopes by wi
     assert.deepEqual(call.methods.find(([key]) => key === 'gte'),['gte','end_date',range.start]);
     assert.ok(!call.signal.aborted);
   }
-  app.render(); app.render(); await app.flush(); assert.equal(app.calls.length, 1); app.unmount();
+  app.render(); app.render(); await app.flush(); assert.equal(app.calls.length, 2); app.unmount();
 });
 test('actual hook excludes cross-account/old-month results even before a slow request completes', async () => {
   const pending = [];
@@ -201,13 +201,13 @@ test('offline/error state never claims an empty or current schedule, and Refresh
   denied.render(); denied.auth('one'); denied.render(); await denied.flush();
   assert.match(denied.render().error, /Could not refresh/); assert.equal(denied.render().events.length, 0); denied.unmount();
 });
-test('calendar changes refresh through one queue; equipment-list changes do nothing and cleanup preserves auth scope', async () => {
+test('calendar and shared list feed changes refresh through one queue; cleanup preserves auth scope', async () => {
   const app = hookHarness(); app.render(); app.auth('one'); app.render(); await app.flush(); app.render();
-  app.auth('one'); app.render(); await app.flush(); assert.equal(app.calls.length, 1);
+  app.auth('one'); app.render(); await app.flush(); assert.equal(app.calls.length, 2);
   for (let i = 0; i < 30; i++) { app.win.emit('equipment-feed'); app.win.emit(lists.EQUIPMENT_LISTS_EVENT); }
-  await app.flush(); assert.equal(app.calls.length, 1);
+  await app.flush(); assert.equal(app.calls.length, 4);
   for(let i=0;i<30;i++)app.win.emit(planning.CALENDAR_EVENTS_EVENT);
-  await app.flush();assert.equal(app.calls.length,2);
+  await app.flush();assert.equal(app.calls.length,6);
   app.auth(null); const state = app.render(); assert.equal(state.events.length, 0); assert.equal(state.signedIn, false); assert.equal(state.loading, false);
   app.unmount(); assert.equal(app.win.count(), 0); assert.equal(app.doc.count(), 0); assert.equal(app.unsubscribed(), true); assert.equal(app.late.length, 0);
 });
@@ -233,7 +233,7 @@ function viewHarness(options = {}) {
     '@/lib/useAppLayout':{useAppLayout:()=>options.layout||'desktop'},
     '@/lib/usePhoneCalendar':{usePhoneCalendar:()=>Boolean(options.phone)},
     '@/lib/useCalendarPermissions':{useCalendarPermissions:()=>({canEdit:options.calendarCanEdit!==false,loading:false,error:''})},
-    '@/lib/useCalendarEventForm':{useCalendarEventForm:(_owner,_selected,onSaved)=>{savedCallback=onSaved;return{saving:false,canCreate:options.calendarCanEdit!==false,openEditor:id=>options.opened?.push(id)};}},
+    '@/lib/useCalendarEventForm':{useCalendarEventForm:(_owner,_selected,onSaved)=>{savedCallback=onSaved;return{saving:Boolean(options.saving),canCreate:options.calendarCanEdit!==false,openEditor:id=>options.opened?.push(id)};}},
     '@/lib/calendarEvents':planning,
     '@/lib/calendarDailySchedule':require('../lib/calendarDailySchedule.ts'),
     '@/lib/calendarMonthLayout':require('../lib/calendarMonthLayout.ts'),
@@ -252,12 +252,15 @@ function viewHarness(options = {}) {
   const expand = node => Array.isArray(node) ? node.map(expand) : node && typeof node === 'object' ? typeof node.type === 'function' ? expand(node.type(node.props)) : { ...node, props: { ...node.props, children: expand(node.props?.children) } } : node;
   return { state,win,windows,saveEvent:event=>savedCallback(event,'create'),render: () => {react.render(()=>component());return expand(react.render(() => component()));}, unmount: () => react.unmount() };
 }
-test('real view opens in Month with date controls, showing manual events without list navigation or status filters', () => {
-  const app = viewHarness(), tree = app.render();
+test('real view opens in Month with Local Events in the sidebar and both types in the grid', () => {
+  const app = viewHarness();let tree = app.render();
   assert.equal(tree.props['data-schedule-view'],'month');
   assert.equal(nodes(tree,n=>n.props?.['aria-label']==='Calendar view').length,0);
   assert.equal(nodes(tree, n => n.props?.['data-schedule-day']).length, 35);
   assert.equal(nodes(tree, n => n.props?.['aria-current'] === 'date')[0].props['data-schedule-day'], '2026-12-01');
+  assert.deepEqual(nodes(tree,n=>n.props?.['data-schedule-summary']).map(n=>n.props['data-schedule-summary']),['event:local']);
+  assert.equal(nodes(tree,n=>n.props?.['data-schedule-entry']).length,0);
+  nodes(tree,n=>n.props?.['data-schedule-day']==='2026-12-01')[0].props.onClick();tree=app.render();
   const cards = nodes(tree, n => n.props?.['data-schedule-entry']); assert.equal(cards.length, 2);
   assert.match(text(cards[0]), /Book Fair/); assert.match(text(cards[0]), /Setup/); assert.match(text(cards[0]), /Dismantling/);
   assert.match(text(cards[1]), /Eventum/); assert.match(text(cards[1]), /Collection/); assert.match(text(cards[1]), /Return/); assert.doesNotMatch(text(tree), /DO NOT SHOW|Open list|equipment list linked|Equipment dates/);
@@ -276,9 +279,22 @@ test('month arrows work on laptop and Today restores the current month',()=>{
  nodes(tree,n=>n.type==='button'&&text(n)==='Today')[0].props.onClick();tree=app.render();
  assert.equal(nodes(tree,n=>n.props?.['data-schedule-day']&&n.props['aria-pressed'])[0].props['data-schedule-day'],'2026-12-01');app.unmount();
 });
+test('desktop shows four compact event lanes while phone retains three; overflow still opens every detail',()=>{
+ const events=Array.from({length:5},(_,index)=>agenda('hire-'+index,{event_type:'dry_hire',title:'Hire '+index,show_date:null,end_date:'2026-12-01'}));
+ for(const options of [{layout:'desktop',phone:false,limit:4},{layout:'compact',phone:true,limit:3},{layout:'desktop',phone:true,limit:3}]){
+  const app=viewHarness({...options,events,records:[]});let tree=app.render();
+  const grid=nodes(tree,n=>n.props?.['data-calendar-capacity'])[0];assert.equal(grid.props['data-calendar-capacity'],options.limit);
+  assert.equal(nodes(grid,n=>n.props?.['data-calendar-bar']).length,options.limit);
+  const more=nodes(grid,n=>n.type==='button'&&n.props?.['aria-label']===`${5-options.limit} more schedule entries on 1 Dec 2026`)[0];assert.ok(more);more.props.onClick();tree=app.render();
+  assert.equal(nodes(tree,n=>n.props?.['data-schedule-entry']).length,5);
+  if(options.phone&&options.layout==='compact')assert.equal(nodes(tree,n=>n.type==='Drawer')[0].props.side,'left');
+  app.unmount();
+ }
+});
 test('sidebar stays compact initially and selecting one event opens only its details',()=>{
  const app=viewHarness();let tree=app.render();assert.equal(nodes(tree,n=>n.type==='details')[0].props.open,false);
- nodes(tree,n=>n.props?.['data-schedule-summary']==='event:hire')[0].props.onClick();tree=app.render();
+ nodes(tree,n=>n.props?.['data-sidebar-type']==='dry_hire')[0].props.onClick();tree=app.render();
+ nodes(tree,n=>n.props?.['data-schedule-summary']==='event:hire')[0].props.onClick({preventDefault(){}});tree=app.render();
  assert.equal(nodes(tree,n=>n.type==='details')[0].props.open,true);
  assert.deepEqual(nodes(tree,n=>n.props?.['data-schedule-entry']).map(n=>n.props['data-schedule-entry']),['event:hire']);app.unmount();
 });
@@ -291,7 +307,7 @@ test('selecting a later day keeps the full month visible without re-anchoring',(
 test('actual type/day/month/Today handlers work without a search field or monthly counter', () => {
   const app = viewHarness(); let tree = app.render();
   nodes(tree, n => n.type === 'select' && n.props['aria-label'] === 'Event type filter')[0].props.onChange({ target: { value: 'dry_hire' } });
-  tree = app.render(); assert.deepEqual(nodes(tree, n => n.props?.['data-schedule-entry']).map(n => n.props['data-schedule-entry']), ['event:hire']);
+  tree = app.render();nodes(tree,n=>n.props?.['data-schedule-day']==='2026-12-01')[0].props.onClick();tree=app.render();assert.deepEqual(nodes(tree, n => n.props?.['data-schedule-entry']).map(n => n.props['data-schedule-entry']), ['event:hire']);
   assert.equal(nodes(tree,n=>n.type==='input'&&n.props.type==='search').length,0);assert.doesNotMatch(text(tree),/entries this month/);
   tree = app.render(); nodes(tree, n => n.props?.['data-schedule-day'] === '2026-12-05')[0].props.onClick(); tree = app.render(); assert.match(text(tree), /5 Dec 2026/); assert.equal(nodes(tree, n => n.props?.['data-schedule-entry']).length, 0);
   assert.equal(nodes(tree,n=>n.props?.['data-schedule-day']).length,35);
@@ -340,7 +356,7 @@ test('phone day selection opens the left panel; Add Event opens the right panel 
 test('real day cards show Local Event Setup / Show / Dismantling, and Dry Hire Collection / Return only',()=>{
  for(const type of ['local_event','dry_hire']){
   const app=viewHarness({records:[],events:[{id:'plan',title:'AIM',venue:'DWTC',start_date:'2026-12-01',end_date:'2026-12-05',show_date:type==='local_event'?'2026-12-03':null,event_type:type,created_by_name:'Bechir',note:''}]});
-  const tree=app.render(),card=nodes(tree,n=>n.props?.['data-schedule-entry']==='event:plan')[0],content=text(card);
+  let tree=app.render();nodes(tree,n=>n.props?.['data-schedule-day']==='2026-12-01')[0].props.onClick();tree=app.render();const card=nodes(tree,n=>n.props?.['data-schedule-entry']==='event:plan')[0],content=text(card);
   if(type==='local_event'){assert.match(content,/Setup Date/);assert.match(content,/Show Date/);assert.match(content,/Dismantling Date/);assert.match(content,/3 Dec 2026/);assert.doesNotMatch(content,/Collection Date/);}
   else{assert.match(content,/Collection Date/);assert.match(content,/Return Date/);assert.doesNotMatch(content,/Setup Date|Show Date|Dismantling Date/);assert.match(card.props.className,/hireEntry/);}
   app.unmount();
@@ -350,6 +366,23 @@ test('real daily calendar cards show the selected phase and TBC / confirmed timi
  const opened=[],app=viewHarness({layout:'compact',records:[],opened,events:[{id:'plan',title:'DWTC',venue:'Dubai',start_date:'2026-12-01',end_date:'2026-12-05',event_type:'local_event',schedule_mode:'daily',created_by_name:'Bechir'}],days:[{event_id:'plan',event_date:'2026-12-01',phase:'setup',start_time:null,end_time:null,end_next_day:false},{event_id:'plan',event_date:'2026-12-03',phase:'rehearsal',start_time:'08:00',end_time:'18:00',end_next_day:false}]});
  let tree=app.render();nodes(tree,n=>n.props?.['data-schedule-day']==='2026-12-01')[0].props.onClick();tree=app.render();let card=nodes(tree,n=>n.props?.['data-schedule-entry']==='event:plan')[0];assert.match(text(card),/Setup/);assert.match(text(card),/TBC/);assert.doesNotMatch(text(card),/Dismantling Date/);
  nodes(card,n=>n.type==='button'&&text(n).includes('Edit event'))[0].props.onClick();assert.deepEqual(opened,['plan']);assert.equal(nodes(app.render(),n=>n.type==='Drawer')[0].props.side,'right');app.unmount();
+});
+test('timed Dry Hire is selectable on intermediate days, with times only in the original sidebar details',()=>{
+ for(const layout of ['desktop','compact']){
+  const app=viewHarness({layout,phone:layout==='compact',records:[],events:[agenda('timed',{event_type:'dry_hire',title:'Media Pro',venue:'',show_date:null,end_date:'2026-12-20',schedule_mode:'daily'})],days:[
+   {event_id:'timed',event_date:'2026-12-01',phase:'collection',start_time:'09:00',end_time:'11:00',end_next_day:false},
+   {event_id:'timed',event_date:'2026-12-20',phase:'return',start_time:'16:00',end_time:'18:00',end_next_day:false}
+  ]});
+  let tree=app.render();const grid=nodes(tree,n=>n.props?.['aria-label']==='Events calendar')[0];
+  assert.doesNotMatch(text(grid),/09:00|11:00|16:00|18:00|Collection|Return|Equipment dates|TBC/);
+  const bars=nodes(grid,n=>n.props?.['data-calendar-bar']);assert.equal(bars.filter(n=>text(n).includes('Media Pro')).length,1);
+  const middle=nodes(tree,n=>n.props?.['data-schedule-day']==='2026-12-10')[0];assert.match(middle.props['aria-label'],/1 entry/);middle.props.onClick();tree=app.render();
+  const card=nodes(tree,n=>n.props?.['data-schedule-entry']==='event:timed')[0];assert.ok(card);
+  assert.match(text(card),/Collection 1 Dec 2026 · 09:00 – 11:00/);assert.match(text(card),/Return 20 Dec 2026 · 16:00 – 18:00/);
+  assert.equal(nodes(tree,n=>n.props?.['data-schedule-day']&&n.props['aria-pressed'])[0].props['data-schedule-day'],'2026-12-10');
+  if(layout==='compact')assert.equal(nodes(tree,n=>n.type==='Drawer')[0].props.side,'left');
+  app.unmount();
+ }
 });
 test('daily events do not fill unscheduled gaps from old equipment-list links',()=>{
  const app=viewHarness({records:[record('linked',{calendar_event_id:'plan',setup_date:'2026-12-01',dismantling_date:'2026-12-05'})],events:[{id:'plan',title:'DWTC',venue:'Dubai',start_date:'2026-12-01',end_date:'2026-12-05',event_type:'local_event',schedule_mode:'daily'}],days:[{event_id:'plan',event_date:'2026-12-03',phase:'show',start_time:'10:00',end_time:'23:00',end_next_day:false}]});
@@ -421,12 +454,12 @@ test('laptop event summaries show event, client, location and actual date range;
  const app=viewHarness({events:[agenda('local',{client_name:'Sample Client',venue:'DWTC',note:'Detail note',start_date:'2026-12-01',end_date:'2026-12-05'})]});let tree=app.render();
  const card=nodes(tree,n=>n.props?.['data-schedule-summary']==='event:local')[0];assert.match(text(card),/Book Fair/);assert.match(text(card),/Client:\s+Sample Client/);assert.match(text(card),/Location:\s+DWTC/);assert.match(text(card),/1 Dec 2026.*5 Dec 2026/);
  assert.doesNotMatch(text(card),/Setup|Show|Dismantling|TBC|Detail note/);assert.deepEqual(nodes(card,n=>n.type==='time').map(n=>n.props.dateTime),['2026-12-01','2026-12-05']);
- assert.equal(card.props['aria-expanded'],false);assert.equal(card.props['aria-controls'],'schedule-day-details');assert.equal(nodes(tree,n=>n.type==='details')[0].props.open,false);
- card.props.onClick();tree=app.render();assert.equal(nodes(tree,n=>n.props?.['data-schedule-summary']==='event:local')[0].props['aria-expanded'],true);
- const details=nodes(tree,n=>n.props?.id==='schedule-day-details')[0];assert.equal(details.props.open,true);assert.match(text(details),/Detail note|Setup/);assert.deepEqual(nodes(details,n=>n.props?.['data-schedule-entry']).map(n=>n.props['data-schedule-entry']),['event:local']);app.unmount();
+ assert.equal(card.props['aria-expanded'],false);assert.equal(card.props['aria-controls'],'schedule-details-event:local');assert.equal(nodes(tree,n=>n.type==='details')[0].props.open,false);
+ card.props.onClick({preventDefault(){}});tree=app.render();assert.equal(nodes(tree,n=>n.props?.['data-schedule-summary']==='event:local')[0].props['aria-expanded'],true);
+ const details=nodes(tree,n=>n.props?.id===card.props['aria-controls'])[0];assert.equal(nodes(tree,n=>n.props?.['data-schedule-accordion']==='event:local')[0].props.open,true);assert.match(text(details),/Detail note|Setup/);assert.deepEqual(nodes(details,n=>n.props?.['data-schedule-entry']).map(n=>n.props['data-schedule-entry']),['event:local']);app.unmount();
 });
 test('summary metadata omits absent fields and avoids repeating an identical one-day date',()=>{
- const app=viewHarness({events:[agenda('hire',{title:'Eventum',event_type:'dry_hire',client_name:'',venue:'',start_date:'2026-12-01',end_date:'2026-12-01',show_date:null})]}),tree=app.render(),card=nodes(tree,n=>n.props?.['data-schedule-summary']==='event:hire')[0];
+ const app=viewHarness({events:[agenda('hire',{title:'Eventum',event_type:'dry_hire',client_name:'',venue:'',start_date:'2026-12-01',end_date:'2026-12-01',show_date:null})]});let tree=app.render();nodes(tree,n=>n.props?.['data-sidebar-type']==='dry_hire')[0].props.onClick();tree=app.render();const card=nodes(tree,n=>n.props?.['data-schedule-summary']==='event:hire')[0];
  assert.match(text(card),/Eventum/);assert.doesNotMatch(text(card),/Client:|Location:|undefined|null/);assert.equal(nodes(card,n=>n.type==='time').length,1);app.unmount();
 });
 test('phone keeps its compact next-phase summary instead of the laptop metadata card',()=>{
@@ -437,7 +470,8 @@ test('calendar read-only users retain events but never receive Add Event control
  for(const layout of ['desktop','compact']){
   const app=viewHarness({layout,calendarCanEdit:false});let tree=app.render();assert.equal(nodes(tree,n=>n.props?.['aria-label']==='Add Event').length,0);if(layout==='desktop')assert.match(text(tree),/Read-only/);assert.equal(nodes(tree,n=>n.type==='AddEvent').length,0);
   if(layout==='compact'){nodes(tree,n=>n.props?.['aria-label']==="Show selected day's events")[0].props.onClick();tree=app.render();}
-  assert.ok(nodes(tree,n=>n.props?.['data-schedule-entry']).length>0);assert.equal(nodes(tree,n=>n.type==='button'&&text(n)==='Edit event').length,0);assert.ok(nodes(tree,n=>n.type==='button'&&text(n).includes('View schedule')).length>0);app.unmount();
+  nodes(tree,n=>n.props?.['data-schedule-summary']==='event:local')[0].props.onClick({preventDefault(){}});tree=app.render();
+  assert.ok(nodes(tree,n=>n.props?.['data-schedule-entry']).length>0);assert.equal(nodes(tree,n=>n.type==='button'&&/^Edit event/.test(n.props['aria-label']||text(n))).length,0);assert.ok(nodes(tree,n=>n.type==='button'&&/^View schedule/.test(n.props['aria-label']||text(n))).length>0);app.unmount();
  }
 });
 test('every device has Month only on initial render, navigation and a fresh visit',()=>{
@@ -475,4 +509,88 @@ test('calendar PDF is disabled for loading, errors, sign-out or truncated schedu
   const app=viewHarness(options);assert.equal(nodes(app.render(),n=>n.type==='SchedulePdfButton')[0].props.disabled,true);app.unmount();
  }
  const app=viewHarness({calendarCanEdit:false});assert.equal(nodes(app.render(),n=>n.type==='SchedulePdfButton')[0].props.disabled,false);app.unmount();
+});
+
+test('sidebar defaults to Local Events on every fresh visit and switching it never filters the grid or PDF',()=>{
+ const app=viewHarness();let tree=app.render();
+ const switchFor=(tree,type)=>nodes(tree,n=>n.props?.['data-sidebar-type']===type)[0];
+ assert.equal(switchFor(tree,'local_event').props['aria-pressed'],true);assert.equal(switchFor(tree,'dry_hire').props['aria-pressed'],false);
+ const gridIds=nodes(tree,n=>n.props?.['data-calendar-bar']).map(n=>n.props['data-calendar-bar']);
+ const pdfBefore=nodes(tree,n=>n.type==='SchedulePdfButton')[0].props.entries.map(n=>n.id);
+ switchFor(tree,'dry_hire').props.onClick();tree=app.render();
+ assert.equal(switchFor(tree,'dry_hire').props['aria-pressed'],true);
+ assert.deepEqual(nodes(tree,n=>n.props?.['data-schedule-summary']).map(n=>n.props['data-schedule-summary']),['event:hire']);
+ assert.deepEqual(nodes(tree,n=>n.props?.['data-calendar-bar']).map(n=>n.props['data-calendar-bar']),gridIds);
+ const pdf=nodes(tree,n=>n.type==='SchedulePdfButton')[0];assert.equal(pdf.props.type,'all');assert.deepEqual(pdf.props.entries.map(n=>n.id),pdfBefore);
+ app.unmount();const fresh=viewHarness();assert.equal(switchFor(fresh.render(),'local_event').props['aria-pressed'],true);fresh.unmount();
+});
+test('long sidebar lists expand in place without losing earlier rows, and another click closes the accordion',()=>{
+ const events=Array.from({length:20},(_,i)=>agenda('local-'+i,{title:'Event '+String(i).padStart(2,'0'),start_date:`2026-12-${String(i+1).padStart(2,'0')}`,end_date:`2026-12-${String(i+1).padStart(2,'0')}`,show_date:null,note:'Event detail '+i}));
+ const app=viewHarness({records:[],events});let tree=app.render();
+ const before=nodes(tree,n=>n.props?.['data-schedule-summary']).map(n=>n.props['data-schedule-summary']);assert.equal(before.length,20);
+ nodes(tree,n=>n.props?.['data-schedule-summary']==='event:local-19')[0].props.onClick({preventDefault(){}});tree=app.render();
+ assert.deepEqual(nodes(tree,n=>n.props?.['data-schedule-summary']).map(n=>n.props['data-schedule-summary']),before);
+ const accordion=nodes(tree,n=>n.props?.['data-schedule-accordion']==='event:local-19')[0],children=accordion.props.children;
+ assert.equal(accordion.props.open,true);assert.equal(children[0].type,'summary');assert.equal(children[1].props.role,'region');
+ assert.equal(children[0].props['aria-controls'],children[1].props.id);assert.equal(children[1].props['aria-labelledby'],children[0].props.id);
+ assert.match(text(children[1]),/Event detail 19/);assert.equal(nodes(tree,n=>n.props?.id==='schedule-day-details').length,0);
+ assert.equal(nodes(children[0],n=>n.type==='button').length,0,'Edit never nests inside the summary control');
+ children[0].props.onClick({preventDefault(){}});tree=app.render();assert.equal(nodes(tree,n=>n.props?.['data-schedule-entry']).length,0);
+ nodes(tree,n=>n.props?.['data-schedule-summary']==='event:local-2')[0].props.onClick({preventDefault(){}});tree=app.render();
+ assert.deepEqual(nodes(tree,n=>n.props?.['data-schedule-accordion']&&n.props.open).map(n=>n.props['data-schedule-accordion']),['event:local-2']);
+ nodes(tree,n=>n.props?.['data-schedule-summary']==='event:local-4')[0].props.onClick({preventDefault(){}});tree=app.render();
+ assert.deepEqual(nodes(tree,n=>n.props?.['data-schedule-accordion']&&n.props.open).map(n=>n.props['data-schedule-accordion']),['event:local-4']);
+ nodes(tree,n=>n.props?.['data-sidebar-type']==='dry_hire')[0].props.onClick();tree=app.render();assert.equal(nodes(tree,n=>n.props?.['data-schedule-entry']).length,0);assert.match(text(tree),/No Dry Hire in this month/);app.unmount();
+});
+test('inline Local Event details show the full dated schedule and the Edit icon opens the existing editor',()=>{
+ const opened=[],app=viewHarness({records:[],opened,events:[agenda('plan',{schedule_mode:'daily',note:'Crew note',client_name:'Sample Client'})],days:[
+  {event_id:'plan',event_date:'2026-12-01',phase:'setup',start_time:null,end_time:null,end_next_day:false},
+  {event_id:'plan',event_date:'2026-12-03',phase:'show',start_time:'10:00',end_time:'22:00',end_next_day:false},
+  {event_id:'plan',event_date:'2026-12-05',phase:'dismantling',start_time:'23:00',end_time:'02:00',end_next_day:true}
+ ]});let tree=app.render();nodes(tree,n=>n.props?.['data-schedule-summary']==='event:plan')[0].props.onClick({preventDefault(){}});tree=app.render();
+ const card=nodes(tree,n=>n.props?.['data-schedule-entry']==='event:plan')[0],content=text(card);
+ assert.match(content,/Setup 1 Dec 2026 · TBC/);assert.match(content,/Show 3 Dec 2026 · 10:00 – 22:00/);assert.match(content,/Dismantling 5 Dec 2026 · 23:00 – 02:00.*\+1 day/);assert.match(content,/Crew note/);
+ const edit=nodes(card,n=>n.props?.['aria-label']==='Edit event: Book Fair')[0];assert.ok(edit);assert.equal(edit.props.disabled,false);assert.equal(nodes(edit,n=>n.type==='Pencil').length,1);edit.props.onClick();assert.deepEqual(opened,['plan']);app.unmount();
+});
+test('read-only, busy and unready calendars cannot gain write access through an inline Edit icon',()=>{
+ for(const options of [{calendarCanEdit:false},{saving:true},{planningReady:false}]){
+  const opened=[],app=viewHarness({...options,opened});let tree=app.render();nodes(tree,n=>n.props?.['data-schedule-summary']==='event:local')[0].props.onClick({preventDefault(){}});tree=app.render();
+  const card=nodes(tree,n=>n.props?.['data-schedule-entry']==='event:local')[0],button=nodes(card,n=>n.type==='button')[0];assert.ok(button);
+  if(options.calendarCanEdit===false){assert.equal(button.props['aria-label'],'View schedule: Book Fair');assert.equal(nodes(card,n=>n.type==='Pencil').length,0);assert.equal(nodes(button,n=>n.type==='Eye').length,1);}
+  else assert.equal(button.props.disabled,true);
+  assert.deepEqual(opened,[]);app.unmount();
+ }
+});
+test('a calendar bar opens the matching inline row and type switch on laptop and phone',()=>{
+ for(const options of [{layout:'desktop'},{layout:'compact',phone:true}]){
+  const app=viewHarness(options);let tree=app.render();
+  nodes(tree,n=>n.props?.['data-calendar-bar']==='event:hire')[0].props.onClick({detail:0});tree=app.render();
+  assert.equal(nodes(tree,n=>n.props?.['data-sidebar-type']==='dry_hire')[0].props['aria-pressed'],true);
+  const row=nodes(tree,n=>n.props?.['data-schedule-accordion']==='event:hire')[0];assert.equal(row.props.open,true);assert.equal(nodes(row,n=>n.props?.['data-schedule-entry']==='event:hire').length,1);
+  assert.equal(nodes(tree,n=>n.props?.id==='schedule-day-details').length,0);
+  if(options.phone)assert.equal(nodes(tree,n=>n.type==='Drawer')[0].props.side,'left');
+  app.unmount();
+ }
+});
+test('submitted Dry Hire projections remain read-only in the inline sidebar',()=>{
+ const app=viewHarness({events:[],records:[record('submitted',{list_type:'dry_hire',status:'pending',client_company:'Eventum',pickup_date:'2026-12-01',return_date:'2026-12-03'})]});let tree=app.render();
+ nodes(tree,n=>n.props?.['data-sidebar-type']==='dry_hire')[0].props.onClick();tree=app.render();nodes(tree,n=>n.props?.['data-schedule-summary']==='submitted')[0].props.onClick({preventDefault(){}});tree=app.render();
+ const card=nodes(tree,n=>n.props?.['data-schedule-entry']==='submitted')[0];assert.match(text(card),/Collection Date.*1 Dec 2026.*Return Date.*3 Dec 2026/);assert.equal(nodes(card,n=>n.type==='button').length,0);app.unmount();
+});
+test('errors and sign-out never expose cached accordion entries; empty tabs are explicit',()=>{
+ for(const options of [{error:'failed'},{signedIn:false},{authReady:false}]){
+  const app=viewHarness(options),tree=app.render();assert.equal(nodes(tree,n=>n.props?.['data-schedule-summary']).length,0);assert.equal(nodes(tree,n=>n.props?.['data-schedule-entry']).length,0);assert.doesNotMatch(text(tree),/No Local Events in this month/);app.unmount();
+ }
+ const app=viewHarness({events:[],records:[]});let tree=app.render();assert.match(text(tree),/No Local Events in this month/);nodes(tree,n=>n.props?.['data-sidebar-type']==='dry_hire')[0].props.onClick();assert.match(text(app.render()),/No Dry Hire in this month/);app.unmount();
+});
+test('legacy event types stay in Local Events and same-name events keep distinct accordion identities',()=>{
+ const app=viewHarness({records:[],events:[agenda('a',{event_type:null,title:'Same Event'}),agenda('b',{title:'Same Event'})]});let tree=app.render();
+ const summaries=nodes(tree,n=>n.props?.['data-schedule-summary']);assert.equal(summaries.length,2);assert.equal(new Set(summaries.map(n=>n.props['aria-controls'])).size,2);
+ summaries[1].props.onClick({preventDefault(){}});tree=app.render();assert.deepEqual(nodes(tree,n=>n.props?.['data-schedule-entry']).map(n=>n.props['data-schedule-entry']),['event:b']);
+ nodes(tree,n=>n.props?.['aria-label']==='Next month')[0].props.onClick();tree=app.render();assert.equal(nodes(tree,n=>n.props?.['data-schedule-entry']).length,0);app.unmount();
+});
+test('native accessibility expand/collapse actions stay synchronized with the inline details',()=>{
+ const app=viewHarness();let tree=app.render();let row=nodes(tree,n=>n.props?.['data-schedule-accordion']==='event:local')[0];
+ row.props.onToggle({currentTarget:{open:true}});tree=app.render();row=nodes(tree,n=>n.props?.['data-schedule-accordion']==='event:local')[0];assert.equal(row.props.open,true);assert.equal(nodes(row,n=>n.props?.['data-schedule-entry']).length,1);
+ row.props.onToggle({currentTarget:{open:false}});tree=app.render();assert.equal(nodes(tree,n=>n.props?.['data-schedule-entry']).length,0);app.unmount();
 });

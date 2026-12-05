@@ -3,7 +3,9 @@
 import { useEffect, useState } from "react";
 import { getUserName } from "@/lib/authStore";
 import NavigationFeedbackLink from "@/components/NavigationFeedbackLink";
-import { CalendarDays } from "lucide-react";
+import { Boxes, CalendarDays } from "lucide-react";
+
+const homeActionClass = "inline-flex min-h-12 items-center justify-center gap-2 rounded-full border border-gray-200 border-t-[3px] border-t-[#c51b27] bg-white px-4 py-3 text-center text-sm font-medium text-gray-900 shadow-[0_3px_10px_rgba(197,27,39,0.12)] transition-all hover:bg-red-50 hover:shadow-[0_4px_14px_rgba(197,27,39,0.18)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c51b27] active:scale-[0.98]";
 
 export default function HomePage() {
   const [mounted, setMounted] = useState(false);
@@ -36,18 +38,14 @@ export default function HomePage() {
             <NavigationFeedbackLink
               href="/inventory"
               loadingLabel="Opening Inventory..."
-              className="
-                inline-flex items-center justify-center gap-2 rounded-full bg-black px-4 py-3
-                text-center text-sm font-medium text-white
-                transition-all hover:opacity-90 active:scale-[0.98]
-              "
+              className={homeActionClass}
             >
-              Go to Inventory
+              <span className="inline-flex items-center gap-2"><Boxes size={17} aria-hidden="true" />Inventory</span>
             </NavigationFeedbackLink>
             <NavigationFeedbackLink
               href="/events"
               loadingLabel="Opening Event Schedule..."
-              className="inline-flex items-center justify-center rounded-full border border-red-200 bg-red-50 px-4 py-3 text-center text-sm font-medium text-red-700 transition-all hover:bg-red-100 active:scale-[0.98]"
+              className={homeActionClass}
             >
               <span className="inline-flex items-center gap-2"><CalendarDays size={17} aria-hidden="true" />Event Schedule</span>
             </NavigationFeedbackLink>

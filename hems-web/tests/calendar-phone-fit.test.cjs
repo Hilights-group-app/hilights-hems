@@ -7,7 +7,8 @@ const entry=(id,date)=>({id,source:'event',list_type:'event',status:'planned',pl
 function renderer(){
   const jsx=(type,props)=>({type,props}),exports={};
   const code=ts.transpileModule(read('components/CalendarMonthGrid.tsx'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
-  const imports={react:{useMemo:fn=>fn()},'react/jsx-runtime':{jsx,jsxs:jsx},'@/lib/calendarMonthLayout':layout,'@/lib/calendarEventLanes':{calendarPhaseStyle:()=>({}),calendarPhaseEntry:entry=>entry},'@/lib/eventSchedule':schedule,'./EventSchedule.module.css':{__esModule:true,default:new Proxy({}, {get:(_,name)=>name})}};
+  const lanes={};new Function('require','exports',ts.transpileModule(read('lib/calendarEventLanes.ts'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(name=>({'./eventSchedule':schedule,'./calendarMonthLayout':layout})[name]??assert.fail(name),lanes);
+  const imports={react:{useMemo:fn=>fn()},'react/jsx-runtime':{jsx,jsxs:jsx},'@/lib/calendarEventLanes':lanes,'@/lib/eventSchedule':schedule,'./EventSchedule.module.css':{__esModule:true,default:new Proxy({}, {get:(_,name)=>name})}};
   new Function('require','exports',code)(name=>imports[name]??assert.fail(name),exports);
   return exports.default;
 }

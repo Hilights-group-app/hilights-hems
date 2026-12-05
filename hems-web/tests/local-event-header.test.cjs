@@ -2,44 +2,49 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),fs=requir
 const {stripTypeScriptTypes}=require('node:module');
 const {canEditLocalEventHeader,localEventHeaderInput}=require('../lib/localEventHeader.ts');
 const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
-const list=(more={})=>({id:'event',list_type:'local_event',status:'draft',event_name:'Old event',venue:'Expo Sharjah',created_by:'owner',shared_with:['shared'],...more});
+const list=(more={})=>({id:'event',list_type:'local_event',status:'draft',event_name:'Old event',venue:'Expo Sharjah',setup_date:'2026-12-07',dismantling_date:'2026-12-12',created_by:'owner',shared_with:['shared'],...more});
 test('all roles can edit names/locations on their own or shared Local Event draft, but not unrelated drafts',()=>{
  for(const role of ['admin','warehouse_manager','head','viewer']){assert.equal(canEditLocalEventHeader(list(),'owner',role),true);assert.equal(canEditLocalEventHeader(list(),'shared',role),true);}
  assert.equal(canEditLocalEventHeader(list(),'other','viewer'),false);assert.equal(canEditLocalEventHeader(list(),'other','warehouse_manager'),false);assert.equal(canEditLocalEventHeader(list(),'other','admin'),true);assert.equal(canEditLocalEventHeader(list(),null,'admin'),false);
 });
-test('after Submit only Admin may rename; non Local Event and cancelled lists stay excluded',()=>{
+test('after Submit only Admin may edit details; non Local Event, PM and cancelled lists stay excluded',()=>{
  for(const status of ['pending','active','partially_returned','closed']){assert.equal(canEditLocalEventHeader(list({status}),'admin','admin'),true);for(const role of ['head','warehouse_manager','viewer'])assert.equal(canEditLocalEventHeader(list({status}),'owner',role),false);}
  for(const list_type of ['dry_hire','transfer_out','maintenance','internal_use','transfer_in'])assert.equal(canEditLocalEventHeader(list({list_type}),'owner','admin'),false);
  assert.equal(canEditLocalEventHeader(list({status:'cancelled'}),'owner','admin'),false);
+ assert.equal(canEditLocalEventHeader(list(),'owner','project_manager'),false);
 });
-test('draft fields trim and validate, submitted edits preserve exact existing location including null',()=>{
- assert.deepEqual(localEventHeaderInput(list(),'  Book Fair  ','  DWTC  '),{eventName:'Book Fair',venue:'DWTC'});
- for(const [name,location] of [['','DWTC'],['a'.repeat(201),'DWTC'],['Event',''],['Event','a'.repeat(301)]])assert.throws(()=>localEventHeaderInput(list(),name,location));
- assert.deepEqual(localEventHeaderInput(list({status:'pending'}),' New name ','Attempted location change'),{eventName:'New name',venue:'Expo Sharjah'});
- assert.equal(localEventHeaderInput(list({status:'active',venue:null}),'Event','new').venue,null);
+test('draft and Admin submitted edits trim/validate name, location and both dates',()=>{
+ for(const status of ['draft','pending','active','partially_returned','closed'])assert.deepEqual(localEventHeaderInput(list({status}),'  Book Fair  ','  DWTC  ','2026-12-10','2026-12-15'),{eventName:'Book Fair',venue:'DWTC',setup_date:'2026-12-10',dismantling_date:'2026-12-15'});
+ for(const [name,location] of [['','DWTC'],['a'.repeat(201),'DWTC'],['Event',''],['Event','a'.repeat(301)]])assert.throws(()=>localEventHeaderInput(list(),name,location,'2026-12-10','2026-12-15'));
+ for(const [start,end]of [['','2026-12-10'],['2026-12-10',''],['2026-02-29','2026-12-10'],['2026-12-10','2026-12-09'],['infinity','2026-12-15']])assert.throws(()=>localEventHeaderInput(list(),'Event','DWTC',start,end));
 });
 function editor(options={}){
  const source=read('components/LocalEventHeaderEdit.tsx'),start=source.indexOf('  async function save()'),end=source.indexOf('  if(!allowed)',start),calls=[],changes=[];
  const env={busy:{current:false},blocked:false,owner:'owner',getUserId:()=>options.user??'owner',role:options.role??'head',list:list(options.list),snapshot:list(options.list),name:options.name??'New event',location:options.location??'New location',
-  canEditLocalEventHeader,localEventHeaderInput,isOffline:()=>options.offline??false,mounted:{current:true},request:{current:null},AbortController,clearTimeout,
+  setup:options.setup??'2026-12-10',dismantling:options.dismantling??'2026-12-15',canEditLocalEventHeader,localEventHeaderInput,isOffline:()=>options.offline??false,mounted:{current:true},request:{current:null},AbortController,clearTimeout,
   window:{setTimeout:()=>123,dispatchEvent:event=>changes.push(['event',event])},CustomEvent:class{constructor(type,init){this.type=type;this.detail=init.detail;}},EQUIPMENT_LISTS_EVENT:'lists',
-  createClient:()=>({rpc(name,params){calls.push({name,params});return{abortSignal:async()=>options.result??{error:null,data:{}}};}}),
+  createClient:()=>({rpc(name,params){calls.push({name,params});return{abortSignal:async()=>options.result??{error:null,data:{id:params.p_list_id,event_name:params.p_event_name,venue:params.p_venue,setup_date:params.p_setup_date,dismantling_date:params.p_dismantling_date}}};}}),
   setError:value=>changes.push(['error',value]),setSaving:value=>changes.push(['saving',value]),setOpen:value=>changes.push(['open',value]),setBlocked:value=>changes.push(['blocked',value]),onSaved:()=>changes.push(['saved']),
  };
  const save=new Function(...Object.keys(env),stripTypeScriptTypes(source.slice(start,end),{mode:'strip'})+';return save;')(...Object.values(env));return{save,env,calls,changes};
 }
 test('actual editor submits expected header/status values and prevents duplicate save clicks',async()=>{
- const d=editor();const first=d.save();await d.save();await first;assert.equal(d.calls.length,1);assert.equal(d.calls[0].name,'hems_edit_local_event_header');assert.deepEqual(d.calls[0].params,{p_list_id:'event',p_event_name:'New event',p_venue:'New location',p_expected_name:'Old event',p_expected_venue:'Expo Sharjah',p_expected_status:'draft'});assert.ok(d.changes.some(c=>c[0]==='saved'));
+ const d=editor();const first=d.save();await d.save();await first;assert.equal(d.calls.length,1);assert.equal(d.calls[0].name,'hems_edit_local_event_details');assert.deepEqual(d.calls[0].params,{p_list_id:'event',p_event_name:'New event',p_venue:'New location',p_setup_date:'2026-12-10',p_dismantling_date:'2026-12-15',p_expected_name:'Old event',p_expected_venue:'Expo Sharjah',p_expected_status:'draft',p_expected_setup:'2026-12-07',p_expected_dismantling:'2026-12-12'});assert.ok(d.changes.some(c=>c[0]==='saved'));
 });
 test('actual editor blocks offline, wrong user, unauthorized submitted user, and invalid fields without RPCs',async()=>{
- for(const options of [{offline:true},{user:'other'},{list:{status:'pending'}},{name:''},{location:''}]){const d=editor(options);await d.save();assert.equal(d.calls.length,0);assert.ok(!d.changes.some(c=>c[0]==='saved'));}
+ for(const options of [{offline:true},{user:'other'},{role:'project_manager'},{list:{status:'pending'}},{name:''},{location:''},{setup:''},{dismantling:'2026-12-09'}]){const d=editor(options);await d.save();assert.equal(d.calls.length,0);assert.ok(!d.changes.some(c=>c[0]==='saved'));}
 });
-test('actual Admin submitted edit sends the original venue, never the editable input',async()=>{
- const d=editor({role:'admin',list:{status:'active'},location:'Not permitted'});await d.save();assert.equal(d.calls[0].params.p_venue,'Expo Sharjah');
+test('actual Admin submitted edit sends new location/dates and expected old values',async()=>{
+ const d=editor({role:'admin',list:{status:'active'},location:'DWTC'});await d.save();assert.equal(d.calls[0].params.p_venue,'DWTC');assert.equal(d.calls[0].params.p_expected_venue,'Expo Sharjah');assert.equal(d.calls[0].params.p_setup_date,'2026-12-10');
 });
 test('unknown/stale responses require refresh; late unmounted callbacks never alter another page',async()=>{
  for(const error of [{message:'Failed to fetch'},{code:'40001',message:'Event changed'}]){const d=editor({result:{error}});await d.save();assert.ok(d.changes.some(c=>c[0]==='blocked'&&c[1]===true));assert.ok(!d.changes.some(c=>c[0]==='saved'));}
  const d=editor();d.env.mounted.current=false;await d.save();assert.ok(!d.changes.some(c=>c[0]==='saved'||c[0]==='event'));
+});
+test('missing or mismatched confirmed fields block optimistic header updates',async()=>{
+ for(const data of [null,{}, {id:'wrong-list'}, {id:'event',event_name:'New event',venue:'New location',setup_date:'2026-12-10',dismantling_date:'2026-12-12'}]){
+  const d=editor({result:{error:null,data}});await d.save();assert.ok(d.changes.some(c=>c[0]==='blocked'&&c[1]===true));assert.ok(!d.changes.some(c=>c[0]==='saved'||c[0]==='event'));
+ }
 });
 test('Current List is a read-only grouped summary; Open List and the collapse control stay available',()=>{
  const sidebar=read('components/EquipmentListsSidebar.tsx');

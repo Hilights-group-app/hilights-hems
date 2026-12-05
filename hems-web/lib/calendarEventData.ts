@@ -1,6 +1,6 @@
 import type { createClient } from "@/lib/supabase/client";
 import { CALENDAR_EVENT_SELECT, LEGACY_CALENDAR_EVENT_SELECT, CALENDAR_SETUP_MESSAGE, calendarSetupMissing, type CalendarEvent } from "@/lib/calendarEvents";
-import { scheduleDate, type ScheduleWindow } from "@/lib/eventSchedule";
+import { scheduleDate, submittedHireScheduleRecords, type ScheduleRecord, type ScheduleWindow } from "@/lib/eventSchedule";
 import { CALENDAR_DETAIL_EVENT_SELECT,CALENDAR_FULL_EVENT_SELECT,CALENDAR_DAY_SELECT,nextCalendarDate,type CalendarDayRecord } from "@/lib/calendarDailySchedule";
 
 type Client = ReturnType<typeof createClient>;
@@ -21,13 +21,13 @@ async function pages<T>(read:(from:number,to:number)=>PromiseLike<Result>,signal
   return {records,truncated:true};
 }
 
-/** Standalone agenda: only calendar metadata, under the signed-in user's RLS.
- * Never read or expand inventory/list links, including old saved links.
+/** Manual agenda + read-only submitted Dry Hire metadata. Never load equipment,
+ * private drafts, or expand old inventory/calendar links.
  */
 export async function loadCalendarSchedule(client:Client,range:ScheduleWindow,signal:AbortSignal) {
   if(!scheduleDate(range.start)||!scheduleDate(range.end)||range.end<range.start)throw new Error("Invalid schedule window.");
   let eventsReady=true,dailyReady=true,detailsReady=true;
-  const planning=await pages<CalendarEvent>(async(from,to)=>{
+  const [planning,hires]=await Promise.all([pages<CalendarEvent>(async(from,to)=>{
       const read=(select:string)=>client.from("hems_calendar_events").select(select)
         .lte("start_date",range.end).gte("end_date",range.start).order("id",{ascending:true}).range(from,to).abortSignal(signal);
       let result=await read(CALENDAR_DETAIL_EVENT_SELECT);
@@ -36,10 +36,14 @@ export async function loadCalendarSchedule(client:Client,range:ScheduleWindow,si
       if(result.error&&calendarSetupMissing(result.error)){eventsReady=false;result=await read(LEGACY_CALENDAR_EVENT_SELECT);}
       return result;
     },signal)
-      .catch(error=>{if(!calendarSetupMissing(error))throw error;eventsReady=false;return {records:[] as CalendarEvent[],truncated:false};});
+      .catch(error=>{if(!calendarSetupMissing(error))throw error;eventsReady=false;return {records:[] as CalendarEvent[],truncated:false};}),
+    pages<ScheduleRecord>((from,to)=>client.rpc("hems_calendar_dry_hire_lists",{
+      p_start_date:range.start,p_end_date:range.end,p_offset:from,p_limit:to-from+1,
+    }).abortSignal(signal),signal),
+  ]);
   signal.throwIfAborted();
   const events=[...new Map(planning.records.map(event=>[event.id,event])).values()];
-  let truncated=planning.truncated;
+  let truncated=planning.truncated||hires.truncated;
   let days:CalendarDayRecord[]=[];
   const dailyIds=events.filter(event=>event.schedule_mode==="daily").map(event=>event.id);
   for(let index=0;dailyReady&&index<dailyIds.length;index+=ID_BATCH){
@@ -53,5 +57,5 @@ export async function loadCalendarSchedule(client:Client,range:ScheduleWindow,si
   }
   signal.throwIfAborted();
   const planningReady=eventsReady&&dailyReady&&detailsReady;
-  return {events,days,truncated,planningReady,setupNotice:planningReady?"":CALENDAR_SETUP_MESSAGE};
+  return {events,days,records:submittedHireScheduleRecords(hires.records),truncated,planningReady,setupNotice:planningReady?"":CALENDAR_SETUP_MESSAGE};
 }

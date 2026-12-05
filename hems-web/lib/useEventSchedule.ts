@@ -3,9 +3,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AuthChangeEvent, Session } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/client";
-import { createRefreshQueue } from "@/lib/workspaceRefresh";
+import { createRefreshQueue, EQUIPMENT_LIST_FEED_EVENT } from "@/lib/workspaceRefresh";
+import { EQUIPMENT_LISTS_EVENT } from "@/lib/equipmentLists";
 import { isOffline } from "@/lib/offline";
-import { type ScheduleWindow } from "@/lib/eventSchedule";
+import { type ScheduleRecord, type ScheduleWindow } from "@/lib/eventSchedule";
 import { CALENDAR_EVENTS_EVENT, type CalendarEvent } from "@/lib/calendarEvents";
 import { loadCalendarSchedule } from "@/lib/calendarEventData";
 import type { CalendarDayRecord } from "@/lib/calendarDailySchedule";
@@ -14,11 +15,12 @@ type Snapshot = {
   owner: string; key: string; truncated: boolean;
   loading: boolean; error: string; updatedAt: number;
   events: CalendarEvent[]; planningReady: boolean; setupNotice: string;
+  records: ScheduleRecord[];
   days: CalendarDayRecord[];
 };
 const emptySnapshot = (owner = "", key = ""): Snapshot => ({
   owner, key, truncated: false, loading: true, error: "", updatedAt: 0,
-  events: [], days: [], planningReady: false, setupNotice: "",
+  events: [], days: [], records: [], planningReady: false, setupNotice: "",
 });
 
 export function useEventSchedule(range: ScheduleWindow) {
@@ -84,6 +86,8 @@ export function useEventSchedule(range: ScheduleWindow) {
     };
     refreshRef.current = refresh;
     window.addEventListener(CALENDAR_EVENTS_EVENT, changed);
+    window.addEventListener(EQUIPMENT_LISTS_EVENT, changed);
+    window.addEventListener(EQUIPMENT_LIST_FEED_EVENT, changed);
     window.addEventListener("focus", wake);
     window.addEventListener("online", refresh);
     window.addEventListener("hems:connection", refresh);
@@ -96,6 +100,8 @@ export function useEventSchedule(range: ScheduleWindow) {
       queue.dispose();
       if (refreshRef.current === refresh) refreshRef.current = () => {};
       window.removeEventListener(CALENDAR_EVENTS_EVENT, changed);
+      window.removeEventListener(EQUIPMENT_LISTS_EVENT, changed);
+      window.removeEventListener(EQUIPMENT_LIST_FEED_EVENT, changed);
       window.removeEventListener("focus", wake);
       window.removeEventListener("online", refresh);
       window.removeEventListener("hems:connection", refresh);
@@ -106,6 +112,7 @@ export function useEventSchedule(range: ScheduleWindow) {
   const visible = owner && owner === ownerRef.current && snapshot.owner === owner && snapshot.key === key;
   return {
     events: visible ? snapshot.events : [],
+    records: visible ? snapshot.records : [],
     days: visible ? snapshot.days : [],
     planningReady: visible ? snapshot.planningReady : false,
     setupNotice: visible ? snapshot.setupNotice : "",

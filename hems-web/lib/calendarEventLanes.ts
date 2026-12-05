@@ -1,5 +1,5 @@
-import { addScheduleDays, scheduleDate, scheduleEntryKind, sortScheduleEntries, type ScheduleEntry } from "./eventSchedule";
-import { layoutCalendarWeeks, splitCalendarDayPhases, type CalendarBar, type CalendarPhaseSlice } from "./calendarMonthLayout";
+import { addScheduleDays, scheduleDate, scheduleEntryKind, scheduleIncludes, sortScheduleEntries, type ScheduleEntry } from "./eventSchedule";
+import { layoutCalendarWeeks, layoutCalendarEventWeeks, calendarSliceLabel, splitCalendarDayPhases, type CalendarBar, type CalendarPhaseSlice } from "./calendarMonthLayout";
 import type { CalendarDay, CalendarPhase } from "./calendarDailySchedule";
 
 export type EventLaneBar = CalendarBar & { joinBefore: boolean; joinAfter: boolean };
@@ -53,6 +53,34 @@ export function calendarPhaseEntry(entry: ScheduleEntry): ScheduleEntry {
   // Keep legacy raw-list rendering compatible for callers outside the agenda.
   return { ...entry, source: "event", scheduleMode: "daily", scheduleRows: rows,
     linkedLists: entry.source === "list" ? [...entry.linkedLists, entry] : entry.linkedLists };
+}
+
+/** Grid/PDF presentation only. The sidebar still reads the original timed schedule. */
+export function calendarGridEntry(entry:ScheduleEntry):ScheduleEntry{
+  if(scheduleEntryKind(entry)!=="dry_hire")return calendarPhaseEntry(entry);
+  return {...entry,source:"event",planningType:"dry_hire",scheduleMode:"single_dates",scheduleRows:[],linkedLists:[]};
+}
+
+/** Day counts/details agree with the inclusive Dry Hire band, without replacing
+ * the original timed records used by the sidebar or filling Local Event gaps.
+ */
+export function calendarGridIncludes(entry:ScheduleEntry,date:string):boolean{
+  return scheduleIncludes(scheduleEntryKind(entry)==="dry_hire"?calendarGridEntry(entry):entry,date);
+}
+
+/** One visible title per identity in this month/window, including clipped continuations.
+ * Phases, timing, gaps, week clipping and accessible full names remain intact.
+ */
+export function layoutCalendarGridWeeks(entries:ScheduleEntry[],days:string[],maxLanes=3){
+  const named=new Set<string>();
+  return layoutCalendarEventWeeks(entries.map(calendarGridEntry),days,maxLanes).map(week=>({...week,bars:week.bars.map(bar=>{
+    const showTitle=!named.has(bar.entryId);named.add(bar.entryId);
+    return {...bar,showTitle};
+  })}));
+}
+export function calendarGridLabel(bar:CalendarPhaseSlice&{showTitle:boolean},compact=true){
+  const phase=compact?calendarSliceLabel(bar):bar.label;
+  return bar.showTitle?`${bar.title} · ${phase}`:phase;
 }
 
 /** Identity, not title/order/status, owns a colour. Linked lists share the event. */
