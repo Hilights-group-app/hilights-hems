@@ -447,15 +447,15 @@ a.location:hover { color: #a81524; text-decoration: underline; }
   container: phone-month-week / size;
   min-height: 0;
   overflow: hidden;
-  grid-template-rows: minmax(0,.95fr) repeat(var(--calendar-lanes),minmax(0,1fr)) minmax(0,.8fr);
+  grid-template-rows: minmax(0,14px) var(--phone-calendar-event-tracks,repeat(var(--calendar-lanes),minmax(0,1fr))) minmax(10px,1fr);
 }
 .page[data-phone-calendar="true"][data-schedule-view="month"] .day {
   padding: 1px 2px;
 }
 .page[data-phone-calendar="true"][data-schedule-view="month"] .dayNumber {
-  width: clamp(8px,calc(60cqh / (var(--calendar-lanes) + 1.5)),18px);
-  height: clamp(8px,calc(60cqh / (var(--calendar-lanes) + 1.5)),18px);
-  font-size: clamp(7px,12cqh,11px);
+  width: clamp(8px,calc(44cqh / (var(--calendar-lanes) + 1.5)),12px);
+  height: clamp(8px,calc(44cqh / (var(--calendar-lanes) + 1.5)),12px);
+  font-size: clamp(7px,9cqh,9px);
 }
 .page[data-phone-calendar="true"][data-schedule-view="month"] .spanningBar {
   min-height: 0;
@@ -469,6 +469,13 @@ a.location:hover { color: #a81524; text-decoration: underline; }
 .page[data-phone-calendar="true"][data-schedule-view="month"] .spanningBar small {
   margin-top: 0;
   font-size: clamp(6px,calc(22cqh / var(--calendar-lanes)),9px);
+}
+.page[data-phone-calendar="true"][data-schedule-view="month"] .spanningBar[data-phase="dry_hire"] {
+  max-height: 12px;
+  padding-block: 0;
+}
+.page[data-phone-calendar="true"][data-schedule-view="month"] .spanningBar[data-phase="dry_hire"] strong {
+  font-size: clamp(7px,calc(24cqh / var(--calendar-lanes)),9px);
 }
 .page[data-phone-calendar="true"][data-schedule-view="month"] .more {
   align-self: stretch;

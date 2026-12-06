@@ -13,7 +13,13 @@ export default function CalendarMonthGrid({entries,days,month,selected,today,sho
   const weeks=useMemo(()=>layoutCalendarGridWeeks(showData?entries:[],days,maxLanes),[entries,days,showData,maxLanes]);
   return <div className={styles.monthGrid} data-calendar-capacity={maxLanes} style={{"--calendar-weeks":weeks.length} as CSSProperties} aria-busy={loading}>
     <div className={styles.weekdays} aria-hidden="true">{["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map(day=><span key={day}>{day}</span>)}</div>
-    <div className={styles.calendarWeeks}>{weeks.map(week=><div key={week.days[0]} data-calendar-week={week.days[0]} data-calendar-lanes={Math.max(1,week.lanes)} className={styles.calendarWeek} style={{"--calendar-lanes":Math.max(1,week.lanes)} as CSSProperties}>
+    <div className={styles.calendarWeeks}>{weeks.map(week=><div key={week.days[0]} data-calendar-week={week.days[0]} data-calendar-lanes={Math.max(1,week.lanes)} className={styles.calendarWeek} style={{"--calendar-lanes":Math.max(1,week.lanes),
+      "--phone-calendar-event-tracks":Array.from({length:Math.max(1,week.lanes)},(_,lane)=>{
+        const bars=week.bars.filter(bar=>bar.lane===lane);
+        // Compact a whole lane only when every visible bar is single-line Dry Hire.
+        // This variable is consumed exclusively by the phone Month rules.
+        return bars.length&&bars.every(bar=>bar.phase==="dry_hire")?"minmax(0,14px)":"minmax(0,26px)";
+      }).join(" ")} as CSSProperties}>
       {week.days.map((date,column)=>{
         const count=showData?byDay.get(date)?.length||0:0;
         return <button key={date} type="button" data-schedule-day={date} ref={node=>onDayRef(date,node)}
