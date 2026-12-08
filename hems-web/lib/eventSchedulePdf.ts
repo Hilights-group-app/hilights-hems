@@ -95,9 +95,9 @@ export async function makeEventSchedulePdf(input:EventSchedulePdfInput,signal:Ab
       const colour=calendarPhaseStyle(entriesById.get(bar.entryId)||bar.entryId,bar.phase);
       pdf.setFillColor(...schedulePdfRgb(colour.backgroundColor));pdf.roundedRect(x,by,w,h,.6,.6,"F");
       pdf.setTextColor(...schedulePdfRgb(colour.color));pdf.setFont("helvetica","bold");pdf.setFontSize(7.5);
-      pdf.text(fit(calendarGridLabel(bar,false),w-1.8),x+.9,by+2.5);
-      pdf.setFont("helvetica","normal");pdf.setFontSize(6.2);
-      if(bar.timing)pdf.text(fit(bar.timing,w-1.8),x+.9,by+4.9);
+      // Like the Month grid, show names/phases only. Saved timing remains in
+      // the original schedule, available in the sidebar's event details.
+      pdf.text(fit(calendarGridLabel(bar,false),w-1.8),x+.9,by+h/2+.9);
     }
     for(const [date,count]of Object.entries(week.hidden)){
       const column=week.days.indexOf(date);pdf.setTextColor(...MUTED);pdf.setFont("helvetica","bold");pdf.setFontSize(6.8);

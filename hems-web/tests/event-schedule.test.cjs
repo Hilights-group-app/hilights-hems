@@ -594,3 +594,30 @@ test('native accessibility expand/collapse actions stay synchronized with the in
  row.props.onToggle({currentTarget:{open:true}});tree=app.render();row=nodes(tree,n=>n.props?.['data-schedule-accordion']==='event:local')[0];assert.equal(row.props.open,true);assert.equal(nodes(row,n=>n.props?.['data-schedule-entry']).length,1);
  row.props.onToggle({currentTarget:{open:false}});tree=app.render();assert.equal(nodes(tree,n=>n.props?.['data-schedule-entry']).length,0);app.unmount();
 });
+
+test('Local Event times and TBC appear only in sidebar details, not Month bars, on laptop and iPhone',()=>{
+ for(const options of [{layout:'desktop'},{layout:'compact',phone:true}]){
+  const app=viewHarness({...options,records:[],events:[agenda('timed',{title:'DWTC',schedule_mode:'daily'})],days:[
+   {event_id:'timed',event_date:'2026-12-01',phase:'setup',start_time:null,end_time:null,end_next_day:false},
+   {event_id:'timed',event_date:'2026-12-03',phase:'rehearsal',start_time:'08:30',end_time:'17:45',end_next_day:false},
+   {event_id:'timed',event_date:'2026-12-04',phase:'show',start_time:'18:00',end_time:'22:00',end_next_day:false},
+   {event_id:'timed',event_date:'2026-12-04',phase:'dismantling',start_time:'23:15',end_time:'02:45',end_next_day:true}
+  ]});
+  const before=JSON.stringify(app.state);let tree=app.render();
+  const grid=nodes(tree,n=>n.props?.['aria-label']==='Events calendar')[0],bars=nodes(grid,n=>n.props?.['data-calendar-bar']);
+  const monthGrid=nodes(grid,n=>n.props?.['data-calendar-capacity'])[0];
+  assert.ok(bars.length>=4);assert.doesNotMatch(text(monthGrid),/\d{2}:\d{2}|\bTBC\b|\+1 day/);
+  for(const bar of bars){
+   assert.equal(nodes(bar,n=>n.type==='small').length,0);
+   assert.doesNotMatch(`${bar.props.title} ${bar.props['aria-label']}`,/\d{2}:\d{2}|\bTBC\b|\+1 day/);
+   assert.match(bar.props['aria-label'],/DWTC, (?:Setup|Rehearsal|Show|Dismantling),/);
+  }
+  bars.find(bar=>bar.props['data-phase']==='show').props.onClick({detail:0});tree=app.render();
+  const row=nodes(tree,n=>n.props?.['data-schedule-accordion']==='event:timed')[0];assert.equal(row.props.open,true);
+  const card=nodes(row,n=>n.props?.['data-schedule-entry']==='event:timed')[0],content=text(card);
+  assert.match(content,/Setup 1 Dec 2026 · TBC/);assert.match(content,/Rehearsal 3 Dec 2026 · 08:30 – 17:45/);
+  assert.match(content,/Show 4 Dec 2026 · 18:00 – 22:00/);assert.match(content,/Dismantling 4 Dec 2026 · 23:15 – 02:45.*\+1 day/);
+  if(options.phone)assert.equal(nodes(tree,n=>n.type==='Drawer')[0].props.side,'left');
+  assert.equal(JSON.stringify(app.state),before);app.unmount();
+ }
+});

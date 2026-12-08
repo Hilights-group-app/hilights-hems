@@ -43,13 +43,30 @@ test('4/5/6-week and leap months keep every real date on one page without clippi
  }
 });
 
-test('PDF honours desktop type filter and preserves shared-day phases, timing and stable colours',async()=>{
+test('PDF honours desktop type filter and preserves shared-day phases, source timing and stable colours',async()=>{
  const b=builder(),model=b.buildSchedulePdfModel(input()),week=model.weeks.find(w=>w.bars.some(bar=>bar.phase==='dismantling'));
  const phases=week.bars.filter(bar=>bar.startDate==='2026-12-04');assert.equal(phases.length,2);assert.equal(phases[0].lane,phases[1].lane);assert.equal(phases[0].endFraction,phases[1].startFraction);
  const result=await b.makeEventSchedulePdf(input({type:'dry_hire'}),new AbortController().signal,async()=>logo);
  assert.match(result.fileName,/Dry Hire/);assert.ok(b.trace.text.some(t=>t.args[0]==='Eventum · Dry Hire'));assert.ok(!b.trace.text.some(t=>t.args[0].startsWith('Dubai Exhibition')));
  const dark=b.schedulePdfRgb(lanes.calendarPhaseStyle('expo','show').backgroundColor),light=b.schedulePdfRgb(lanes.calendarPhaseStyle('expo','setup').backgroundColor);
  assert.ok(dark.every((c,i)=>c<light[i]));assert.deepEqual([...b.schedulePdfRgb('#fff')],[255,255,255]);
+});
+
+test('calendar PDF prints names/phases without confirmed times, TBC or overnight timing, and leaves source records intact',async()=>{
+ const data=input({entries:[entry('timed',[
+  day('2026-12-02','setup'),
+  {date:'2026-12-03',phase:'show',start_time:null,end_time:null,end_next_day:false},
+  {date:'2026-12-04',phase:'dismantling',start_time:'23:15',end_time:'02:45',end_next_day:true}
+ ])]}),before=JSON.stringify(data),b=builder();
+ const model=b.buildSchedulePdfModel(data),bars=model.weeks.flatMap(week=>week.bars);
+ assert.ok(bars.some(bar=>bar.timing==='10:00 – 22:00'));assert.ok(bars.some(bar=>bar.timing==='TBC'));
+ assert.ok(bars.some(bar=>bar.timing.includes('+1 day')),'the underlying timed schedule is preserved');
+ const result=await b.makeEventSchedulePdf(data,new AbortController().signal,async()=>logo);
+ const labels=b.trace.text.map(t=>String(t.args[0]));
+ assert.ok(labels.some(label=>label.includes('Setup')));assert.ok(labels.some(label=>label.includes('Show')));assert.ok(labels.some(label=>label.includes('Dismantling')));
+ // Updated / Generated are document metadata, not event timing.
+ assert.doesNotMatch(labels.filter(label=>!label.startsWith('Updated ')&&!label.startsWith('Generated ')).join('\n'),/\d{2}:\d{2}|\bTBC\b|\+1 day/);
+ assert.equal(JSON.stringify(data),before);assert.equal(result.pdf.getNumberOfPages(),1);
 });
 
 test('busy calendar is still one page, marks overflow explicitly and never changes the saved entries',async()=>{

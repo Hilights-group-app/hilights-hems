@@ -34,14 +34,14 @@ export default function CalendarMonthGrid({entries,days,month,selected,today,sho
         className={`${styles.spanningBar} ${bar.continuesBefore?styles.barContinuesBefore:""} ${bar.continuesAfter?styles.barContinuesAfter:""} ${bar.joinBefore?styles.laneJoinBefore:""} ${bar.joinAfter?styles.laneJoinAfter:""}`}
         style={{...calendarPhaseStyle(entries.find(entry=>entry.id===bar.entryId)||bar.entryId,bar.phase),gridColumn:`${bar.start+1} / span ${bar.end-bar.start+1}`,gridRow:bar.lane+2,
           marginLeft:bar.startFraction?`${bar.startFraction*100}%`:undefined,marginRight:bar.endFraction<1?`${(1-bar.endFraction)*100}%`:undefined}}
-        aria-label={`${bar.title}, ${bar.label}, ${scheduleDateLabel(bar.startDate)} to ${scheduleDateLabel(bar.endDate)}${bar.timing?`, ${bar.timing}`:""}`}
-        title={`${bar.title} · ${bar.label}${bar.timing?` · ${bar.timing}`:""}`}
+        aria-label={`${bar.title}, ${bar.label}, ${scheduleDateLabel(bar.startDate)} to ${scheduleDateLabel(bar.endDate)}`}
+        title={`${bar.title} · ${bar.label}`}
         onClick={event=>{
           let date=bar.startDate;
           if(event.detail>0){const rect=event.currentTarget.getBoundingClientRect();if(rect.width>0){const column=bar.start+Math.min(bar.end-bar.start,Math.max(0,Math.floor((event.clientX-rect.left)/rect.width*(bar.end-bar.start+1))));date=week.days[column];}}
           else if(selected>=bar.startDate&&selected<=bar.endDate)date=selected;
           if(onSelectEntry)onSelectEntry(bar.entryId,date);else onSelect(date);
-        }}><strong>{calendarGridLabel(bar)}</strong>{bar.timing?<small>{bar.timing}</small>:null}</button>)}
+        }}><strong>{calendarGridLabel(bar)}</strong></button>)}
       {Object.entries(week.hidden).map(([date,count])=><button key={date} type="button" className={styles.more} style={{gridColumn:week.days.indexOf(date)+1,gridRow:"-2 / -1"}} onClick={()=>onSelect(date)} aria-label={`${count} more schedule entries on ${scheduleDateLabel(date)}`}>+{count} more</button>)}
     </div>)}</div>
   </div>;

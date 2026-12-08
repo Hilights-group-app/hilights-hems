@@ -27,11 +27,13 @@ test('a fifth event remains explicitly available through +more, never a silent c
  assert.equal(nodes(week,n=>n.props?.['data-calendar-bar']).length,4);
  const more=nodes(week,n=>n.props?.className==='more');assert.equal(more.length,6);assert.match(more[0].props['aria-label'],/^1 more schedule entries on 7 Dec 2026$/);more[0].props.onClick();assert.deepEqual(selected,['2026-12-07']);
 });
-test('shared Show/Dismantling phases retain one event lane, timing, accessible names and half-day widths',()=>{
+test('shared Show/Dismantling phases retain one event lane, accessible dates and half-day widths without grid times',()=>{
  const local={...hire(3),title:'Expo',planningType:'local_event',scheduleMode:'daily',scheduleRows:[{date:'2026-12-07',phase:'show',start_time:'09:00',end_time:'18:00',end_next_day:false},{date:'2026-12-07',phase:'dismantling',start_time:'18:00',end_time:'23:00',end_next_day:false}]};
  const tree=render([hire(0),hire(1),hire(2),local],{maxLanes:4}),bars=nodes(tree,n=>n.props?.['data-calendar-bar']===local.id);
  assert.equal(bars.length,2);assert.equal(new Set(bars.map(n=>n.props.style.gridRow)).size,1);assert.ok(bars.every(n=>n.props['data-shared-day']));
- assert.match(bars[0].props['aria-label'],/Expo.*09:00 – 18:00/);assert.match(bars[1].props['aria-label'],/Expo.*18:00 – 23:00/);
+ assert.match(bars[0].props['aria-label'],/Expo, Show, 7 Dec 2026/);assert.match(bars[1].props['aria-label'],/Expo, Dismantling, 7 Dec 2026/);
+ for(const bar of bars)assert.doesNotMatch(JSON.stringify(bar.props),/09:00|18:00|23:00|TBC/);
+ assert.equal(local.scheduleRows[0].start_time,'09:00');assert.equal(local.scheduleRows[1].end_time,'23:00');
  assert.equal(bars[0].props.style.marginRight,'50%');assert.equal(bars[1].props.style.marginLeft,'50%');
 });
 test('loading/signed-out data gates still hide event bars and overflow at four-lane capacity',()=>{
