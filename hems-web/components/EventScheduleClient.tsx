@@ -193,7 +193,7 @@ export default function EventScheduleClient() {
       {state.setupNotice ? <p role="alert" className={styles.warning}>{state.setupNotice}</p> : null}
       {state.truncated && showData ? <p role="alert" className={styles.warning}>This period has too many events or schedule entries to display in full. The calendar is incomplete; review another date range.</p> : null}
       {state.authReady && !state.signedIn ? <p role="status" className={styles.warning}>Sign in to view Event Schedule.</p> : null}
-      <CalendarMonthGrid entries={filtered} days={days} month={month} selected={selected} today={today} showData={showData} loading={state.loading} byDay={byDay} maxLanes={desktop&&!phone?4:3} onSelect={selectDay} onSelectEntry={selectEntry} onKeyDown={moveDay} onDayRef={(date,node)=>{if(node)dayButtons.current.set(date,node);else dayButtons.current.delete(date);}} />
+      <CalendarMonthGrid entries={filtered} days={days} month={month} selected={selected} today={today} showData={showData} loading={state.loading} byDay={byDay} showAll onSelect={selectDay} onSelectEntry={selectEntry} onKeyDown={moveDay} onDayRef={(date,node)=>{if(node)dayButtons.current.set(date,node);else dayButtons.current.delete(date);}} />
       <footer className={styles.calendarFoot}>
         {state.loading ? <span role="status" className={styles.loading}><Loader2 size={14} className="animate-spin" />Loading schedule…</span>
           : state.updatedAt && !state.error ? <span>Updated {new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Dubai" }).format(state.updatedAt)} · Dubai</span> : <span>Dubai dates</span>}

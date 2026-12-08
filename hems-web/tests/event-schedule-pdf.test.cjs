@@ -69,12 +69,14 @@ test('calendar PDF prints names/phases without confirmed times, TBC or overnight
  assert.equal(JSON.stringify(data),before);assert.equal(result.pdf.getNumberOfPages(),1);
 });
 
-test('busy calendar is still one page, marks overflow explicitly and never changes the saved entries',async()=>{
+test('busy calendar prints every event on one page with smaller type instead of +more and never changes the saved entries',async()=>{
  const entries=Array.from({length:30},(_,i)=>entry('busy-'+i,[day('2026-11-15')],{title:'Busy '+i})),data=input({month:'2026-11',entries}),before=JSON.stringify(data);
- const b=builder(),model=b.buildSchedulePdfModel(data);assert.ok(model.summarized);assert.equal(model.eventCount,30);
+ const b=builder(),model=b.buildSchedulePdfModel(data);assert.equal(model.summarized,false);assert.equal(model.eventCount,30);
+ assert.equal(model.weeks.flatMap(week=>week.bars).length,30);assert.ok(model.weeks.every(week=>Object.keys(week.hidden).length===0));
  const result=await b.makeEventSchedulePdf(data,new AbortController().signal,async()=>logo);
- assert.equal(result.pdf.getNumberOfPages(),1);assert.equal(result.summarized,true);assert.ok(b.trace.text.some(t=>/^\+\d+ more$/.test(t.args[0])));
- assert.ok(b.trace.text.some(t=>t.args[0].startsWith('+more = additional events')));assert.equal(JSON.stringify(data),before);
+ assert.equal(result.pdf.getNumberOfPages(),1);assert.equal(result.summarized,false);assert.ok(!b.trace.text.some(t=>/^\+\d+ more$/.test(t.args[0])));
+ for(let index=0;index<30;index++)assert.ok(b.trace.text.some(t=>t.args[0]===`Busy ${index} · Show`&&t.size<7.5&&t.size>0));
+ assert.equal(JSON.stringify(data),before);
 });
 
 test('empty months are valid, invalid dates/types and missing/broken branding fail explicitly',async()=>{

@@ -24,8 +24,9 @@ export function buildSchedulePdfModel(input:EventSchedulePdfInput){
   if(!["all","local_event","dry_hire"].includes(input.type))throw new Error("Choose a valid event type.");
   const days=visibleCalendarDays(scheduleMonthDays(input.month),input.month);
   const entries=filterScheduleEntries(input.entries,input.type,"all","");
-  // A3 landscape: fixed one-page grid; overflow is explicit, never silently lost.
-  const weekHeight=218/(days.length/7),maxLanes=Math.max(3,Math.min(8,Math.floor((weekHeight-10)/5.8)));
+  // Match the live Month overview: render every loaded event. Row height and
+  // type size adapt to busy weeks while keeping the existing one-page export.
+  const weekHeight=218/(days.length/7),maxLanes=Math.max(1,entries.length);
   const weeks=layoutCalendarGridWeeks(entries,days,maxLanes);
   const eventCount=entries.filter(entry=>days.some(day=>day.startsWith(input.month)&&calendarGridIncludes(entry,day))).length;
   return{days,weeks,weekHeight,monthLabel,eventCount,entries,
@@ -81,7 +82,7 @@ export async function makeEventSchedulePdf(input:EventSchedulePdfInput,signal:Ab
   const entriesById=new Map(model.entries.map(entry=>[entry.id,entry]));
   for(const [weekIndex,week]of model.weeks.entries()){
     signal.throwIfAborted();
-    const y=gridTop+weekIndex*model.weekHeight,lanes=Math.max(1,week.lanes),barHeight=Math.min(8,(model.weekHeight-10)/lanes);
+    const y=gridTop+weekIndex*model.weekHeight,lanes=Math.max(1,week.lanes),barHeight=Math.min(5.8,(model.weekHeight-8)/lanes);
     week.days.forEach((date,column)=>{
       const x=left+column*dayWidth,adjacent=!date.startsWith(input.month),weekend=column>=5;
       pdf.setFillColor(...(adjacent?[246,247,249]:weekend?[241,243,246]:[255,255,255]) as RGB);
@@ -91,13 +92,14 @@ export async function makeEventSchedulePdf(input:EventSchedulePdfInput,signal:Ab
     });
     for(const bar of week.bars){
       const x=left+(bar.start+bar.startFraction)*dayWidth+.4,w=(bar.end+bar.endFraction-bar.start-bar.startFraction)*dayWidth-.8;
-      const by=y+6.4+bar.lane*barHeight,h=barHeight-.65;
+      const by=y+6.4+bar.lane*barHeight,h=barHeight-Math.min(.45,barHeight*.15);
       const colour=calendarPhaseStyle(entriesById.get(bar.entryId)||bar.entryId,bar.phase);
       pdf.setFillColor(...schedulePdfRgb(colour.backgroundColor));pdf.roundedRect(x,by,w,h,.6,.6,"F");
-      pdf.setTextColor(...schedulePdfRgb(colour.color));pdf.setFont("helvetica","bold");pdf.setFontSize(7.5);
+      const fontSize=Math.min(7.5,h*1.8);
+      pdf.setTextColor(...schedulePdfRgb(colour.color));pdf.setFont("helvetica","bold");pdf.setFontSize(fontSize);
       // Like the Month grid, show names/phases only. Saved timing remains in
       // the original schedule, available in the sidebar's event details.
-      pdf.text(fit(calendarGridLabel(bar,false),w-1.8),x+.9,by+h/2+.9);
+      pdf.text(fit(calendarGridLabel(bar,false),w-1.8),x+.9,by+h/2+fontSize*.12);
     }
     for(const [date,count]of Object.entries(week.hidden)){
       const column=week.days.indexOf(date);pdf.setTextColor(...MUTED);pdf.setFont("helvetica","bold");pdf.setFontSize(6.8);

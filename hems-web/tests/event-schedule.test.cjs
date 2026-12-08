@@ -279,13 +279,16 @@ test('month arrows work on laptop and Today restores the current month',()=>{
  nodes(tree,n=>n.type==='button'&&text(n)==='Today')[0].props.onClick();tree=app.render();
  assert.equal(nodes(tree,n=>n.props?.['data-schedule-day']&&n.props['aria-pressed'])[0].props['data-schedule-day'],'2026-12-01');app.unmount();
 });
-test('desktop shows four compact event lanes while phone retains three; overflow still opens every detail',()=>{
+test('desktop and iPhone show every event directly without +more, while keeping bar/day detail actions',()=>{
  const events=Array.from({length:5},(_,index)=>agenda('hire-'+index,{event_type:'dry_hire',title:'Hire '+index,show_date:null,end_date:'2026-12-01'}));
  for(const options of [{layout:'desktop',phone:false,limit:4},{layout:'compact',phone:true,limit:3},{layout:'desktop',phone:true,limit:3}]){
   const app=viewHarness({...options,events,records:[]});let tree=app.render();
-  const grid=nodes(tree,n=>n.props?.['data-calendar-capacity'])[0];assert.equal(grid.props['data-calendar-capacity'],options.limit);
-  assert.equal(nodes(grid,n=>n.props?.['data-calendar-bar']).length,options.limit);
-  const more=nodes(grid,n=>n.type==='button'&&n.props?.['aria-label']===`${5-options.limit} more schedule entries on 1 Dec 2026`)[0];assert.ok(more);more.props.onClick();tree=app.render();
+  const grid=nodes(tree,n=>n.props?.['data-calendar-capacity'])[0];assert.equal(grid.props['data-calendar-capacity'],'all');
+  const bars=nodes(grid,n=>n.props?.['data-calendar-bar']);assert.equal(bars.length,5);
+  assert.equal(nodes(grid,n=>n.props?.className==='more').length,0);assert.doesNotMatch(text(grid),/\+\d+ more/);
+  bars.find(bar=>bar.props['data-calendar-bar']==='event:hire-4').props.onClick({detail:0});tree=app.render();
+  assert.deepEqual(nodes(tree,n=>n.props?.['data-schedule-entry']).map(n=>n.props['data-schedule-entry']),['event:hire-4']);
+  nodes(tree,n=>n.props?.['data-schedule-day']==='2026-12-01')[0].props.onClick();tree=app.render();
   assert.equal(nodes(tree,n=>n.props?.['data-schedule-entry']).length,5);
   if(options.phone&&options.layout==='compact')assert.equal(nodes(tree,n=>n.type==='Drawer')[0].props.side,'left');
   app.unmount();

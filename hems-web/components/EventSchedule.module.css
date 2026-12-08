@@ -497,6 +497,45 @@ a.location:hover { color: #a81524; text-decoration: underline; }
   .spanningBar small { display: none; }
 }
 
+/* Full Month overview: every loaded event gets a visible lane, not +more.
+   All labels are single-line now. Shrink tracks/text within the existing month
+   viewport instead of growing the page or clipping the fourth/fifth event. */
+.page .monthGrid[data-calendar-capacity="all"] { overflow: hidden; }
+.page .monthGrid[data-calendar-capacity="all"] .calendarWeeks {
+  min-height: 0;
+  grid-template-rows: repeat(var(--calendar-weeks),minmax(0,1fr));
+}
+.page .monthGrid[data-calendar-capacity="all"] .calendarWeek {
+  container: calendar-all-week / size;
+  min-height: 0;
+  overflow: hidden;
+  grid-template-rows: 20px repeat(var(--calendar-lanes),minmax(0,16px)) minmax(0,1fr);
+}
+.page .monthGrid[data-calendar-capacity="all"] .spanningBar {
+  min-height: 0;
+  max-height: none;
+  margin-block: min(.5px,calc(4cqh / var(--calendar-lanes)));
+  padding-block: 0;
+  font-size: clamp(.5px,calc((92cqh - 22px) / var(--calendar-lanes)),9px);
+  line-height: 1;
+}
+.page .monthGrid[data-calendar-capacity="all"] .spanningBar strong {
+  font-size: inherit;
+}
+.page[data-phone-calendar="true"] .monthGrid[data-calendar-capacity="all"] .calendarWeek {
+  grid-template-rows: 14px repeat(var(--calendar-lanes),minmax(0,14px)) minmax(0,1fr);
+}
+.page[data-phone-calendar="true"] .monthGrid[data-calendar-capacity="all"] .spanningBar {
+  font-size: clamp(.5px,calc((92cqh - 16px) / var(--calendar-lanes)),9px);
+}
+.page[data-phone-calendar="true"] .monthGrid[data-calendar-capacity="all"] .spanningBar[data-phase="dry_hire"] {
+  max-height: 12px;
+}
+.page[data-phone-calendar="true"] .monthGrid[data-calendar-capacity="all"] .spanningBar strong,
+.page[data-phone-calendar="true"] .monthGrid[data-calendar-capacity="all"] .spanningBar[data-phase="dry_hire"] strong {
+  font-size: inherit;
+}
+
 /* NavigationFeedbackLink wraps its children in a span: keep the Home icon
    visible instead of hiding that wrapper with the compact text labels. */
 .headerActions .homeButton { width: 2rem; min-height: 2rem; padding: .25rem; color: #27303d; }
