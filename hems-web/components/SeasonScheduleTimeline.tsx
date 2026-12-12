@@ -8,6 +8,7 @@ import styles from "./EventSchedule.module.css";
 
 const shortDate = (value: string) => scheduleDateLabel(value).replace(/\s\d{4}$/, "");
 const dayOfWeek = new Intl.DateTimeFormat("en-GB", { weekday: "narrow", timeZone: "UTC" });
+const shortDayOfWeek = new Intl.DateTimeFormat("en-GB", { weekday: "short", timeZone: "UTC" });
 
 function scheduleScrollContext(view: HTMLDivElement) {
   const main = view.closest<HTMLElement>("[data-hems-main]");
@@ -116,8 +117,16 @@ export default function SeasonScheduleTimeline({
               <div className={styles.seasonDays}>
                 {Array.from({ length: month.dayCount }, (_, index) => {
                   const date = `${month.key}-${String(index + 1).padStart(2, "0")}`;
-                  const weekday = dayOfWeek.format(new Date(`${date}T12:00:00Z`));
-                  return <span key={date} data-season-day={date} data-today={date === today || undefined}><b>{index + 1}</b><small>{weekday}</small></span>;
+                  const day = new Date(`${date}T12:00:00Z`);
+                  const weekday = dayOfWeek.format(day);
+                  const shortWeekday = shortDayOfWeek.format(day).slice(0, 2);
+                  return <span key={date} data-season-day={date} data-today={date === today || undefined}>
+                    <b>{index + 1}</b>
+                    <small>
+                      <span className={styles.seasonWeekdayNarrow}>{weekday}</span>
+                      <span className={styles.seasonWeekdayShort}>{shortWeekday}</span>
+                    </small>
+                  </span>;
                 })}
               </div>
             </div>
