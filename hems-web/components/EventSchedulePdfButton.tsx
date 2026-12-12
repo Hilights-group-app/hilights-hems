@@ -19,7 +19,7 @@ export default function EventSchedulePdfButton({entries,month,type,owner,updated
     if(isOffline()){setNotice("Connect online and refresh Event Schedule before exporting.");return;}
     running.current=true;setBusy(true);setNotice("");
     const controller=new AbortController();request.current=controller;
-    const timer=setTimeout(()=>controller.abort(),20000);
+    const timer=setTimeout(()=>controller.abort(),45000);
     try{
       // Reuse the verified visible snapshot; no extra event/stock/profile reads.
       const {makeEventSchedulePdf}=await import("@/lib/eventSchedulePdf");
@@ -27,7 +27,7 @@ export default function EventSchedulePdfButton({entries,month,type,owner,updated
       const result=await makeEventSchedulePdf({entries,month,type,updatedAt,generatedAt:new Date()},controller.signal);
       if(!active.current||request.current!==controller||controller.signal.aborted||getUserId()!==owner||isOffline())return;
       result.pdf.save(result.fileName);
-      if(result.summarized)setNotice("One-page PDF saved. Crowded dates are marked +more; open Day events for their full details.");
+      if(result.summarized)setNotice("Season PDF saved.");
     }catch(error:unknown){
       if(active.current&&request.current===controller&&getUserId()===owner)setNotice(controller.signal.aborted?"PDF cancelled. Refresh and try again.":error instanceof Error?error.message:"The calendar PDF could not be created.");
     }finally{
@@ -36,7 +36,7 @@ export default function EventSchedulePdfButton({entries,month,type,owner,updated
     }
   }
   return <div className={styles.pdfAction}>
-    <button type="button" className={styles.button} disabled={disabled||busy} aria-busy={busy} aria-label="Save Event Schedule PDF" title="Save month as a one-page PDF" onClick={()=>void download()}>
+    <button type="button" className={styles.button} disabled={disabled||busy} aria-busy={busy} aria-label="Save Event Schedule PDF" title="Save season schedule and summary as PDF" onClick={()=>void download()}>
       {busy?<Loader2 size={16} className="animate-spin" aria-hidden="true"/>:<FileDown size={16} aria-hidden="true"/>}<span>{busy?"Preparing…":"Save PDF"}</span>
     </button>
     {notice?<div className={styles.pdfNotice} role="status"><button type="button" aria-label="Dismiss PDF message" onClick={()=>setNotice("")}><X size={14}/></button>{notice}</div>:null}

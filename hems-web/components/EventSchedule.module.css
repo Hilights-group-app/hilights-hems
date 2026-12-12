@@ -78,6 +78,81 @@
   .page { padding: .75rem; }
   .search input, .select select { font-size: .75rem; }
 }
+
+/* Season timeline ------------------------------------------------------- */
+/* The app shell scrolls the schedule. Do not trap its sticky month headings
+   inside the calendar card's overflow:hidden scroll container. */
+.page[data-schedule-view="season"] .calendar { overflow: visible; min-width: 0; }
+.seasonView,.seasonMonths { display: grid; grid-template-columns: minmax(0,1fr); min-width: 0; gap: 14px; }
+.seasonMonth { --season-event-column: clamp(8rem,30%,15rem); min-width: 0; border: 1px solid #e2e5e9; border-radius: 14px; background: #fff; color: #2d3138; box-shadow: 0 2px 9px rgb(15 23 42 / 4%); }
+.seasonMonthIntro { position: sticky; top: var(--season-sticky-top,0px); z-index: 4; border-radius: 13px 13px 0 0; background: #fff; }
+.seasonMonthHeader { min-height: 52px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 13px 8px; border-bottom: 1px solid #eceef1; }
+.seasonMonthHeader > div { display: flex; align-items: baseline; gap: 9px; min-width: 0; }
+.seasonMonthHeader h2 { margin: 0; color: #17191d; font-size: 1.35rem; line-height: 1; letter-spacing: -.035em; }
+.seasonMonthHeader h2 span { color: #b91f2f; font-size: .78rem; letter-spacing: 0; }
+.seasonMonthHeader small { color: #8a909b; font-size: .65rem; white-space: nowrap; }
+.seasonCompleteBadge,.seasonUpcomingBadge { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; padding: 4px 8px; border-radius: 999px; font-size: .62rem; font-weight: 800; }
+.seasonCompleteBadge { color: #178356; border: 1px solid #8ac9ae; background: #f5fcf8; }
+.seasonUpcomingBadge { color: #b91f2f; background: #fff0f2; }
+.seasonTableHead,.seasonEventRow { display: grid; grid-template-columns: var(--season-event-column) minmax(0,1fr); }
+.seasonTableHead { min-height: 34px; border-bottom: 1px solid #dadde2; background: #fafafa; }
+.seasonTableHead > span { display: flex; align-items: end; padding: 0 12px 6px; color: #777e89; font-size: .58rem; font-weight: 700; }
+.seasonDays,.seasonGrid,.seasonTrack { display: grid; min-width: 0; grid-template-columns: repeat(var(--season-days),minmax(0,1fr)); }
+.seasonDays > span { display: flex; flex-direction: column; align-items: center; justify-content: end; min-width: 0; gap: 1px; padding-bottom: 4px; border-left: 1px solid #eceef1; color: #5d6470; }
+.seasonDays b { font-size: .54rem; font-variant-numeric: tabular-nums; line-height: 1; }
+.seasonDays small { color: #a0a5ae; font-size: .42rem; line-height: 1; }
+.seasonDays [data-today="true"] { color: #fff; background: #b91f2f; }
+.seasonDays [data-today="true"] small { color: #fff; }
+.seasonEventRow { position: relative; isolation: isolate; box-sizing: border-box; width: 100%; min-width: 0; min-height: 54px; padding: 0; border: 0; border-bottom: 1px solid #eceef1; color: inherit; background: #fff; text-align: left; cursor: pointer; }
+.seasonEventRow:last-child { overflow: hidden; border-bottom: 0; border-radius: 0 0 13px 13px; }
+.seasonEventRow:hover,.seasonEventRow[data-selected="true"] { background: #fff8f8; }
+.seasonEventRow[data-season-upcoming="true"] { box-shadow: inset 3px 0 #b91f2f; }
+.seasonEventMeta { display: grid; grid-template-columns: 24px minmax(0,1fr); align-items: center; min-width: 0; padding: 7px 10px 7px 7px; }
+.seasonRowNumber { width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; color: #9ca1a9; font-size: .55rem; font-weight: 800; }
+.seasonEventRow[data-season-upcoming="true"] .seasonRowNumber { color: #b91f2f; }
+.seasonEventText { display: grid; min-width: 0; gap: 2px; }
+.seasonEventText strong { overflow: hidden; color: #272a30; font-size: .72rem; line-height: 1.15; text-overflow: ellipsis; white-space: nowrap; }
+.seasonEventText small { overflow: hidden; color: #777e89; font-size: .54rem; line-height: 1.25; text-overflow: ellipsis; white-space: nowrap; }
+.seasonLocation { display: none; align-items: center; gap: 3px; color: #9298a2; font-size: .5rem; }
+.seasonTrack { position: relative; align-items: center; isolation: isolate; }
+.seasonGrid { position: absolute; inset: 0; z-index: -1; }
+.seasonGrid i { border-left: 1px solid #f0f1f3; }
+.seasonGrid i:nth-child(7n+6),.seasonGrid i:nth-child(7n+7) { background: #fafafa; }
+.seasonBar { z-index: 2; align-self: center; height: 11px; margin-inline: 0; border-radius: 4px; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 32%); }
+.seasonBar_setup { background: #efadb5; }
+.seasonBar_event { background: #34b878; }
+.seasonBar_dismantling { background: #9b9da2; }
+.seasonDateLabel { position: absolute; right: 5px; bottom: 3px; z-index: 3; display: inline-flex; align-items: center; gap: 3px; padding: 1px 3px; color: #6d737d; background: rgb(255 255 255 / 86%); font-size: .48rem; white-space: nowrap; }
+.seasonLegend { display: flex; flex-wrap: wrap; align-items: center; gap: 13px; padding: 1px 4px; color: #777e89; font-size: .62rem; }
+.seasonLegend span { display: inline-flex; align-items: center; gap: 5px; }
+.seasonLegend i { width: 15px; height: 5px; border-radius: 999px; }
+.legendSetup { background: #efadb5; }.legendEvent { background: #34b878; }.legendDismantle { background: #9b9da2; }.legendCheck { color: #168b5c; }
+.seasonEmpty { margin: 0; padding: 24px; border: 1px dashed #d9dde3; border-radius: 13px; color: #777e89; background: #fff; text-align: center; }
+
+/* Keep the Event column and the complete month side by side. Size numbers
+   from the ruler's available width, not the phone's outer viewport. */
+@media (max-width: 767px), (max-width: 1000px) and (pointer: coarse) {
+  .seasonMonth { --season-event-column: clamp(82px,29%,144px); }
+  .seasonMonthHeader { min-height: 38px; gap: 6px; padding: 6px 8px; }
+  .seasonMonthHeader > div { flex-wrap: wrap; gap: 2px 6px; }
+  .seasonMonthHeader h2 { font-size: 1.06rem; white-space: nowrap; }
+  .seasonMonthHeader h2 span { font-size: .7rem; }
+  .seasonCompleteBadge,.seasonUpcomingBadge { padding: 3px 5px; font-size: .58rem; }
+  .seasonTableHead { min-height: 24px; }
+  .seasonTableHead > span { align-items: center; padding: 0 5px 0 7px; }
+  .seasonDays { container-type: inline-size; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  .seasonDays small { display: none; }
+  .seasonDays > span { justify-content: center; padding: 0; border: 0; box-shadow: inset 1px 0 #eceef1; }
+  .seasonDays [data-today="true"] { box-shadow: none; }
+  .seasonDays b { font-size: clamp(7px,2vw,10.5px); font-size: clamp(6px,calc(110cqw / var(--season-days)),10.5px); transform: scaleX(.78); }
+  .seasonEventRow { min-height: 44px; }
+  .seasonEventMeta { grid-template-columns: 12px minmax(0,1fr); gap: 2px; padding: 5px 4px 5px 6px; }
+  .seasonRowNumber { width: 12px; height: 12px; font-size: .5rem; }
+  .seasonEventText strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; white-space: normal; overflow-wrap: anywhere; font-size: .66rem; }
+  .seasonDateLabel { position: static; display: block; padding: 0; background: none; font-size: .5rem; line-height: 1.2; white-space: normal; }
+  .seasonDateLabel svg { display: none; }
+  .seasonBar { height: 8px; }
+}
 @media (max-width: 767px) {
   .day { min-height: 4.4rem; align-items: center; gap: .25rem; padding: .3rem .1rem; }
   .dayEvents { display: none; }

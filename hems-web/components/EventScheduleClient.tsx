@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Loader2, MapPin, Plus, RefreshCw,House,Pencil,Eye } from "lucide-react";
 import NavigationFeedbackLink from "@/components/NavigationFeedbackLink";
 import EventScheduleDrawer from "@/components/EventScheduleDrawer";
 import EventScheduleAddEvent from "@/components/EventScheduleAddEvent";
-import CalendarMonthGrid from "@/components/CalendarMonthGrid";
+import SeasonScheduleTimeline from "@/components/SeasonScheduleTimeline";
 import EventSchedulePdfButton from "@/components/EventSchedulePdfButton";
 import { useAppLayout } from "@/lib/useAppLayout";
 import { usePhoneCalendar } from "@/lib/usePhoneCalendar";
@@ -14,21 +14,21 @@ import { useCalendarEventForm } from "@/lib/useCalendarEventForm";
 import { useCalendarPermissions } from "@/lib/useCalendarPermissions";
 import { calendarEventDateFields } from "@/lib/calendarEvents";
 import { calendarPhaseLabel,calendarTimingLabel } from "@/lib/calendarDailySchedule";
-import { visibleCalendarDays } from "@/lib/calendarMonthLayout";
-import { calendarEventHue, calendarGridIncludes, upcomingLaneEntries } from "@/lib/calendarEventLanes";
+import { calendarEventHue, calendarGridIncludes } from "@/lib/calendarEventLanes";
 import { calendarLocationHref } from "@/lib/calendarLocation";
 import { useEventSchedule } from "@/lib/useEventSchedule";
 import {
-  addScheduleDays, filterScheduleEntries, mergeScheduleEvents, scheduleDateLabel,
-  scheduleMonthDays, scheduleMonthLabel, scheduleToday, shiftScheduleMonth, scheduleDayEntries,
+  filterScheduleEntries, mergeScheduleEvents, scheduleDateLabel,
+  scheduleToday, scheduleDayEntries,
   submittedHireScheduleRecords, scheduleEntryKind,
   type ScheduleEntry,
 } from "@/lib/eventSchedule";
+import { scheduleSeason, seasonEntryDates } from "@/lib/eventScheduleSeason";
 import styles from "./EventSchedule.module.css";
 
 export default function EventScheduleClient() {
   const [today, setToday] = useState(scheduleToday);
-  const [month, setMonth] = useState(() => scheduleToday().slice(0, 7));
+  const [seasonYear, setSeasonYear] = useState(() => scheduleSeason(scheduleToday()).startYear);
   const [selected, setSelected] = useState(scheduleToday);
   const [selectedEntryId, setSelectedEntryId] = useState("");
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -39,22 +39,24 @@ export default function EventScheduleClient() {
   const activeType=phone?"all":type;
   const [panels, setPanels] = useState<{ left: HTMLElement | null; right: HTMLElement | null }>({ left: null, right: null });
   const [mobilePanel, setMobilePanel] = useState<"left" | "right" | null>(null);
-  const dayButtons = useRef(new Map<string, HTMLButtonElement>());
-  const days = useMemo(() => visibleCalendarDays(scheduleMonthDays(month),month), [month]);
+  const season = useMemo(() => scheduleSeason(`${seasonYear}-09-01`), [seasonYear]);
   const activeSelected=selected;
-  const state = useEventSchedule({ start: days[0], end: days.at(-1)! });
+  const state = useEventSchedule({ start: season.start, end: season.end });
   const calendarAccess=useCalendarPermissions(state.owner);
   // Local Event lists remain independent; only submitted Dry Hires appear automatically.
   const entries = useMemo(() => mergeScheduleEvents(submittedHireScheduleRecords(state.records||[]), state.events, state.days), [state.records, state.events, state.days]);
   const creator = useCalendarEventForm(state.owner, activeSelected, (event,mode) => {
-    if(mode==="create"||mode==="edit"){const date=event.start_date;setMonth(date.slice(0, 7));setSelected(date);setMobilePanel(null);}state.refresh();
+    if(mode==="create"||mode==="edit"){const date=event.start_date;setSeasonYear(scheduleSeason(date).startYear);setSelected(date);setMobilePanel(null);}state.refresh();
   },calendarAccess.canEdit);
   const filtered = useMemo(() => filterScheduleEntries(entries, activeType, "all", ""), [entries, activeType]);
-  const byDay = useMemo(() => new Map(days.map(day => [day, filtered.filter(entry => calendarGridIncludes(entry, day))])), [days, filtered]);
   const selectedEntries = filtered.filter(entry => calendarGridIncludes(entry, activeSelected));
-  // Sidebar categories are independent of the grid/PDF filter. Use the whole
-  // visible month so opening a later event never removes earlier list rows.
-  const upcoming = useMemo(() => upcomingLaneEntries(entries, days, days[0]), [entries, days]);
+  // Sidebar categories stay independent of the main filter and show the whole season.
+  const upcoming = useMemo(() => entries.flatMap(entry => {
+    const dates=seasonEntryDates(entry);
+    return dates&&dates.last>=season.start&&dates.first<=season.end?[{
+      entry,date:dates.first,label:scheduleEntryKind(entry)==="dry_hire"?"Dry Hire":"Local Event",timing:"",
+    }]:[];
+  }).sort((a,b)=>a.date.localeCompare(b.date)||a.entry.title.localeCompare(b.entry.title)), [entries,season.start,season.end]);
   const sidebarUpcoming = upcoming.filter(item => (scheduleEntryKind(item.entry)==="dry_hire"?"dry_hire":"local_event")===sidebarType);
   const invalidEntries = filtered.filter(entry => entry.start && entry.end && entry.end < entry.start);
   // Stale rows are retained for background reads, but never presented as current after an error.
@@ -72,22 +74,20 @@ export default function EventScheduleClient() {
     return () => { window.removeEventListener("focus", wake); document.removeEventListener("visibilitychange", wake); };
   }, []);
 
-  function moveMonth(delta: number) {
+  function moveSeason(delta: number) {
     setSelectedEntryId("");
     setDetailsOpen(false);
-    const next = shiftScheduleMonth(month, delta);
-    setMonth(next);
-    setSelected(next === today.slice(0, 7) ? today : `${next}-01`);
+    setSeasonYear(value=>value+delta);
+    setSelected(`${seasonYear+delta}-09-01`);
   }
   function goToday() {
     const date = scheduleToday();
-    setToday(date); setMonth(date.slice(0, 7)); setSelected(date); setSelectedEntryId(""); setDetailsOpen(false);
+    setToday(date); setSeasonYear(scheduleSeason(date).startYear); setSelected(date); setSelectedEntryId(""); setDetailsOpen(false);
   }
   function openSchedule(eventId:string) {
     void creator.openEditor(eventId);
     if(!desktop)setMobilePanel("right");
   }
-  function selectDay(date:string){setSelected(date);setSelectedEntryId("");setDetailsOpen(true);if(!desktop)setMobilePanel("left");}
   function selectEntry(id:string,date:string){
     const entry=entries.find(item=>item.id===id);
     if(entry)setSidebarType(scheduleEntryKind(entry)==="dry_hire"?"dry_hire":"local_event");
@@ -100,21 +100,6 @@ export default function EventScheduleClient() {
   function changeSidebarType(next:"local_event"|"dry_hire"){
     setSidebarType(next);setSelectedEntryId("");setDetailsOpen(false);
   }
-  function moveDay(event: KeyboardEvent<HTMLButtonElement>, day: string) {
-    const weekday = (new Date(`${day}T12:00:00Z`).getUTCDay() + 6) % 7;
-    const offsets: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7, Home: -weekday, End: 6 - weekday };
-    if (!(event.key in offsets)) return;
-    event.preventDefault();
-    const next = addScheduleDays(day, offsets[event.key]);
-    if (!byDay.has(next)) setMonth(next.slice(0,7));
-    setSelected(next);
-    setSelectedEntryId("");
-  }
-  useEffect(() => {
-    // Preserve keyboard focus only while the user is navigating the calendar.
-    if (document.activeElement?.getAttribute("data-schedule-day")) dayButtons.current.get(activeSelected)?.focus();
-  }, [activeSelected, month]);
-
   const dayPanel = <div className={styles.panel} data-schedule-day-panel>
     <div className={styles.sidebarTypeSwitch} role="group" aria-label="Sidebar event type">
       <button type="button" data-sidebar-type="local_event" aria-pressed={sidebarType==="local_event"} onClick={()=>changeSidebarType("local_event")}>Local Events</button>
@@ -152,12 +137,12 @@ export default function EventScheduleClient() {
         </div>:null}
       </details>;
     })}</div> : null}
-    {showData&&!state.loading&&!sidebarUpcoming.length?<p className={styles.empty}>{`No ${sidebarType==="dry_hire"?"Dry Hire":"Local Events"} in this month.`}</p>:null}
+    {showData&&!state.loading&&!sidebarUpcoming.length?<p className={styles.empty}>{`No ${sidebarType==="dry_hire"?"Dry Hire":"Local Events"} in this season.`}</p>:null}
     {showData && invalidEntries.length > 0 ? <section className={styles.agenda} aria-label="Dates to review"><div className={styles.agendaHeading}><h2>Dates to review</h2></div>{invalidEntries.map(entry => <ScheduleCard key={entry.id} entry={entry} date={selected} onOpenSchedule={openSchedule} scheduleDisabled={!state.planningReady||creator.saving} />)}</section> : null}
   </div>;
   const addPanel = <div className={styles.panel} data-schedule-add-panel>{calendarAccess.canEdit||creator.editor?<EventScheduleAddEvent creator={creator} enabled={state.signedIn && state.planningReady && !state.error} setupNotice={state.setupNotice} />:<section className={styles.addCard}><h2 className={styles.panelTitle}>Event Schedule</h2><p className={styles.formHint} role="status">{calendarAccess.loading?"Checking calendar permissions…":calendarAccess.error||"Read-only. Only Admin and Project Manager can create or edit calendar events."}</p></section>}</div>;
 
-  return <div className={styles.page} data-event-schedule data-schedule-view="month" data-phone-calendar={phone||undefined}>
+  return <div className={styles.page} data-event-schedule data-schedule-view="season" data-phone-calendar={phone||undefined}>
     <header className={styles.header}>
       <div className={styles.heading}><span className={styles.headingIcon}><CalendarDays size={15} aria-hidden="true" /></span><h1>Event Schedule</h1></div>
       <div className={styles.headerActions}>
@@ -165,7 +150,7 @@ export default function EventScheduleClient() {
           <button type="button" className={styles.button} onClick={() => setMobilePanel("left")} aria-label="Show selected day's events"><ClipboardList size={14} />Day events</button>
           {creator.canCreate?<button type="button" className={styles.button} onClick={() => setMobilePanel("right")} aria-label="Add Event"><Plus size={14} />Add Event</button>:null}
         </> : null}
-        <EventSchedulePdfButton entries={filtered} month={month} type={activeType} owner={state.owner} updatedAt={state.updatedAt}
+        <EventSchedulePdfButton entries={filtered} month={season.start.slice(0,7)} type={activeType} owner={state.owner} updatedAt={state.updatedAt}
           disabled={!showData||state.loading||state.truncated} />
         <NavigationFeedbackLink href="/" className={`${styles.button} ${styles.homeButton}`} aria-label="Home" title="Home" loadingLabel=""><House size={18} aria-hidden="true" /></NavigationFeedbackLink>
       </div>
@@ -174,9 +159,9 @@ export default function EventScheduleClient() {
     <section className={styles.calendar} aria-label="Events calendar">
       <div className={styles.toolbar}>
         <div className={styles.monthControls}>
-          <button type="button" className={styles.iconButton} aria-label="Previous month" onClick={() => moveMonth(-1)}><ChevronLeft size={14} /></button>
-          <h2 aria-live="polite">{scheduleMonthLabel(month)}</h2>
-          <button type="button" className={styles.iconButton} aria-label="Next month" onClick={() => moveMonth(1)}><ChevronRight size={14} /></button>
+          <button type="button" className={styles.iconButton} aria-label="Previous season" onClick={() => moveSeason(-1)}><ChevronLeft size={14} /></button>
+          <h2 aria-live="polite">Season {season.label}</h2>
+          <button type="button" className={styles.iconButton} aria-label="Next season" onClick={() => moveSeason(1)}><ChevronRight size={14} /></button>
         </div>
         <div className={styles.toolbarActions}>
           <button type="button" className={styles.button} onClick={goToday}>Today</button>
@@ -193,7 +178,8 @@ export default function EventScheduleClient() {
       {state.setupNotice ? <p role="alert" className={styles.warning}>{state.setupNotice}</p> : null}
       {state.truncated && showData ? <p role="alert" className={styles.warning}>This period has too many events or schedule entries to display in full. The calendar is incomplete; review another date range.</p> : null}
       {state.authReady && !state.signedIn ? <p role="status" className={styles.warning}>Sign in to view Event Schedule.</p> : null}
-      <CalendarMonthGrid entries={filtered} days={days} month={month} selected={selected} today={today} showData={showData} loading={state.loading} byDay={byDay} showAll onSelect={selectDay} onSelectEntry={selectEntry} onKeyDown={moveDay} onDayRef={(date,node)=>{if(node)dayButtons.current.set(date,node);else dayButtons.current.delete(date);}} />
+      <SeasonScheduleTimeline entries={showData?filtered:[]} months={season.months} today={today} loading={state.loading}
+        selectedEntryId={selectedEntryId} onSelectEntry={selectEntry} />
       <footer className={styles.calendarFoot}>
         {state.loading ? <span role="status" className={styles.loading}><Loader2 size={14} className="animate-spin" />Loading schedule…</span>
           : state.updatedAt && !state.error ? <span>Updated {new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Dubai" }).format(state.updatedAt)} · Dubai</span> : <span>Dubai dates</span>}
