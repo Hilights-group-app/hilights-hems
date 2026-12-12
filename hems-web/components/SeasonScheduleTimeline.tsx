@@ -4,13 +4,23 @@ import { useEffect, useMemo, useRef, type CSSProperties } from "react";
 import { Check, Clock3, MapPin } from "lucide-react";
 import { buildSeasonMonths, clippedMonthSpan } from "@/lib/eventScheduleSeason";
 import { scheduleDateLabel, scheduleEntryKind, type ScheduleEntry } from "@/lib/eventSchedule";
+import { scheduleScrollport, scheduleViewportTop, scrollScheduleRow } from "@/lib/eventScheduleViewport";
 import styles from "./EventSchedule.module.css";
 
 const shortDate = (value: string) => scheduleDateLabel(value).replace(/\s\d{4}$/, "");
 const dayOfWeek = new Intl.DateTimeFormat("en-GB", { weekday: "narrow", timeZone: "UTC" });
 const shortDayOfWeek = new Intl.DateTimeFormat("en-GB", { weekday: "short", timeZone: "UTC" });
 
-function scheduleScrollContext(view: HTMLDivElement) {
+function scheduleScrollContext(view: HTMLDivElement, desktopHeader = false, headerDock: HTMLDivElement | null = null) {
+  if (desktopHeader) {
+    const scrollport = scheduleScrollport(view);
+    const padding = scrollport ? parseFloat(window.getComputedStyle(scrollport).paddingTop) || 0 : 0;
+    const origin = scrollport ? scrollport.getBoundingClientRect().top + scrollport.clientTop + padding : 0;
+    const bottom = headerDock?.getBoundingClientRect().bottom ?? scheduleViewportTop(scrollport);
+    const value = `${origin}px`;
+    if (view.style.getPropertyValue("--season-scrollport-top") !== value) view.style.setProperty("--season-scrollport-top", value);
+    return { scrollport, inset: Math.max(0, bottom - origin) };
+  }
   const main = view.closest<HTMLElement>("[data-hems-main]");
   const scrollport = main && /^(auto|scroll|overlay)$/.test(window.getComputedStyle(main).overflowY) ? main : null;
   let inset = 0;
@@ -21,6 +31,12 @@ function scheduleScrollContext(view: HTMLDivElement) {
       inset = topbar.getBoundingClientRect().height + Math.max(0, parseFloat(position.top) || 0);
     }
   }
+  const header = view.closest<HTMLElement>("[data-event-schedule]")?.querySelector<HTMLElement>("[data-schedule-header]");
+  if (header) {
+    header.style.setProperty("--schedule-header-top", `${inset}px`);
+    const position = window.getComputedStyle(header).position;
+    if (position === "sticky" || position === "fixed") inset += header.getBoundingClientRect().height + 4;
+  }
   view.style.setProperty("--season-sticky-top", `${inset}px`);
   return { scrollport, inset };
 }
@@ -30,7 +46,8 @@ function scrollToUpcoming(view: HTMLDivElement, row: HTMLButtonElement, heading:
   const rowTop = row.getBoundingClientRect().top;
   const offset = heading.getBoundingClientRect().height + 4;
   if (scrollport) {
-    const top = scrollport.scrollTop + rowTop - scrollport.getBoundingClientRect().top - scrollport.clientTop - offset;
+    const paddingTop = parseFloat(window.getComputedStyle(scrollport).paddingTop) || 0;
+    const top = scrollport.scrollTop + rowTop - scrollport.getBoundingClientRect().top - scrollport.clientTop - paddingTop - inset - offset;
     scrollport.scrollTo({ top, behavior: "auto" });
   } else {
     window.scrollTo({ top: window.scrollY + rowTop - inset - offset, behavior: "auto" });
@@ -44,6 +61,8 @@ export default function SeasonScheduleTimeline({
   loading,
   selectedEntryId,
   onSelectEntry,
+  desktopHeader = false,
+  headerDock = null,
 }: {
   entries: ScheduleEntry[];
   months: string[];
@@ -51,6 +70,8 @@ export default function SeasonScheduleTimeline({
   loading: boolean;
   selectedEntryId: string;
   onSelectEntry: (id: string, date: string) => void;
+  desktopHeader?: boolean;
+  headerDock?: HTMLDivElement | null;
 }) {
   const monthModels = useMemo(() => buildSeasonMonths(entries, months, today), [entries, months, today]);
   const visibleMonths = useMemo(() => monthModels.filter(month => month.entries.length), [monthModels]);
@@ -63,7 +84,7 @@ export default function SeasonScheduleTimeline({
     }
     return null;
   }, [visibleMonths, today]);
-  const anchorKey = anchor ? `${anchor.month}:${anchor.entryId}` : "";
+  const anchorKey = anchor ? `${anchor.month}:${anchor.entryId}:${desktopHeader ? "desktop" : "flow"}` : "";
   const viewRef = useRef<HTMLDivElement | null>(null);
   const upcomingRef = useRef<HTMLButtonElement | null>(null);
   const upcomingHeadingRef = useRef<HTMLDivElement | null>(null);
@@ -72,30 +93,49 @@ export default function SeasonScheduleTimeline({
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
-    const sync = () => { scheduleScrollContext(view); };
+    const sync = () => { scheduleScrollContext(view, desktopHeader, headerDock); };
     const topbar = document.querySelector("[data-hems-topbar]");
-    const observer = topbar && typeof ResizeObserver !== "undefined" ? new ResizeObserver(sync) : null;
-    if (topbar) observer?.observe(topbar);
+    const header = view.closest<HTMLElement>("[data-event-schedule]")?.querySelector<HTMLElement>("[data-schedule-header]");
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(sync) : null;
+    if (topbar) observer?.observe(topbar, { box: "border-box" });
+    if (header) observer?.observe(header, { box: "border-box" });
+    if (headerDock) observer?.observe(headerDock, { box: "border-box" });
+    const scrollport = desktopHeader ? scheduleScrollport(view) : null;
+    if (scrollport) observer?.observe(scrollport, { box: "border-box" });
     sync();
     window.addEventListener("resize", sync);
+    if (desktopHeader) window.addEventListener("scroll", sync, { capture: true, passive: true });
     return () => {
       observer?.disconnect();
       window.removeEventListener("resize", sync);
+      if (desktopHeader) window.removeEventListener("scroll", sync, true);
     };
-  }, []);
+  }, [desktopHeader, headerDock]);
 
   useEffect(() => {
-    if (loading || !anchorKey || positioned.current === anchorKey) return;
-    const frame = window.requestAnimationFrame(() => {
+    if (!anchorKey) { positioned.current = ""; return; }
+    if (loading || positioned.current === anchorKey || desktopHeader && !headerDock) return;
+    let frame = 0, attempts = 0;
+    const position = () => {
       const view = viewRef.current, row = upcomingRef.current, heading = upcomingHeadingRef.current;
       if (!view || !row || !heading) return;
-      scrollToUpcoming(view, row, heading);
+      if (desktopHeader && headerDock) {
+        const rect = headerDock.getBoundingClientRect();
+        const spacer = view.closest("[data-event-schedule]")?.querySelector<HTMLElement>("[data-schedule-fixed-spacer]");
+        if (rect.width <= 0 || !spacer || Math.abs(spacer.getBoundingClientRect().height - rect.height) > 1) {
+          if (++attempts < 12) frame = window.requestAnimationFrame(position);
+          return;
+        }
+        scheduleScrollContext(view, true, headerDock);
+        scrollScheduleRow(view, row, rect.bottom + heading.getBoundingClientRect().height + 4);
+      } else scrollToUpcoming(view, row, heading);
       positioned.current = anchorKey;
-    });
+    };
+    frame = window.requestAnimationFrame(position);
     return () => window.cancelAnimationFrame(frame);
-  }, [loading, anchorKey]);
+  }, [loading, anchorKey, desktopHeader, headerDock]);
 
-  return <div className={styles.seasonView} data-season-schedule ref={viewRef}>
+  return <div className={styles.seasonView} data-season-schedule data-desktop-month-scroll={desktopHeader || undefined} ref={viewRef}>
     {loading ? <p className={styles.seasonEmpty} role="status">Loading season schedule…</p> : null}
     {!loading && !visibleMonths.length ? <p className={styles.seasonEmpty}>No matching events in this season.</p> : null}
 

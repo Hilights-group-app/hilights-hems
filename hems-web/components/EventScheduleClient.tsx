@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Loader2, MapPin, Plus, RefreshCw,House,Pencil,Eye } from "lucide-react";
 import NavigationFeedbackLink from "@/components/NavigationFeedbackLink";
@@ -8,6 +8,7 @@ import EventScheduleDrawer from "@/components/EventScheduleDrawer";
 import EventScheduleAddEvent from "@/components/EventScheduleAddEvent";
 import SeasonScheduleTimeline from "@/components/SeasonScheduleTimeline";
 import EventSchedulePdfButton from "@/components/EventSchedulePdfButton";
+import EventScheduleFixedHeader from "@/components/EventScheduleFixedHeader";
 import { useAppLayout } from "@/lib/useAppLayout";
 import { usePhoneCalendar } from "@/lib/usePhoneCalendar";
 import { useCalendarEventForm } from "@/lib/useCalendarEventForm";
@@ -34,9 +35,11 @@ export default function EventScheduleClient() {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [sidebarType, setSidebarType] = useState<"local_event"|"dry_hire">("local_event");
   const [type, setType] = useState("all");
+  const pageRef = useRef<HTMLDivElement | null>(null);
+  const [headerDock, setHeaderDock] = useState<HTMLDivElement | null>(null);
   const desktop = useAppLayout() === "desktop";
   const phone=usePhoneCalendar();
-  const activeType=phone?"all":type;
+  const activeType=desktop||phone?"all":type;
   const [panels, setPanels] = useState<{ left: HTMLElement | null; right: HTMLElement | null }>({ left: null, right: null });
   const [mobilePanel, setMobilePanel] = useState<"left" | "right" | null>(null);
   const season = useMemo(() => scheduleSeason(`${seasonYear}-09-01`), [seasonYear]);
@@ -142,44 +145,51 @@ export default function EventScheduleClient() {
   </div>;
   const addPanel = <div className={styles.panel} data-schedule-add-panel>{calendarAccess.canEdit||creator.editor?<EventScheduleAddEvent creator={creator} enabled={state.signedIn && state.planningReady && !state.error} setupNotice={state.setupNotice} />:<section className={styles.addCard}><h2 className={styles.panelTitle}>Event Schedule</h2><p className={styles.formHint} role="status">{calendarAccess.loading?"Checking calendar permissions…":calendarAccess.error||"Read-only. Only Admin and Project Manager can create or edit calendar events."}</p></section>}</div>;
 
-  return <div className={styles.page} data-event-schedule data-schedule-view="season" data-phone-calendar={phone||undefined}>
-    <header className={styles.header}>
+  const seasonNavigation = <div className={styles.monthControls}>
+    <button type="button" className={styles.iconButton} aria-label="Previous season" onClick={() => moveSeason(-1)}><ChevronLeft size={14} /></button>
+    <h2 aria-live="polite">Season {season.label}</h2>
+    <button type="button" className={styles.iconButton} aria-label="Next season" onClick={() => moveSeason(1)}><ChevronRight size={14} /></button>
+  </div>;
+  const refreshButton = <button type="button" className={`${styles.button} ${desktop ? styles.headerRefreshButton : ""}`} disabled={state.loading || !state.signedIn} onClick={state.refresh} aria-label="Refresh Event Schedule" title="Refresh Event Schedule">
+    {state.loading ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <RefreshCw size={13} aria-hidden="true" />}{!desktop ? <span>Refresh</span> : null}
+  </button>;
+
+  return <div ref={pageRef} className={styles.page} data-event-schedule data-schedule-view="season" data-phone-calendar={phone||undefined} data-desktop-calendar={desktop||undefined}>
+    <EventScheduleFixedHeader enabled={desktop} anchorRef={pageRef} onDockChange={setHeaderDock}>
+    <header className={styles.header} data-schedule-header>
       <div className={styles.heading}><span className={styles.headingIcon}><CalendarDays size={15} aria-hidden="true" /></span><h1>Event Schedule</h1></div>
+      {desktop ? <div className={styles.headerSeasonControls}>{seasonNavigation}</div> : null}
       <div className={styles.headerActions}>
         {!desktop ? <>
           <button type="button" className={styles.button} onClick={() => setMobilePanel("left")} aria-label="Show selected day's events"><ClipboardList size={14} />Day events</button>
           {creator.canCreate?<button type="button" className={styles.button} onClick={() => setMobilePanel("right")} aria-label="Add Event"><Plus size={14} />Add Event</button>:null}
         </> : null}
+        {desktop ? refreshButton : null}
         <EventSchedulePdfButton entries={filtered} month={season.start.slice(0,7)} type={activeType} owner={state.owner} updatedAt={state.updatedAt}
           disabled={!showData||state.loading||state.truncated} />
         <NavigationFeedbackLink href="/" className={`${styles.button} ${styles.homeButton}`} aria-label="Home" title="Home" loadingLabel=""><House size={18} aria-hidden="true" /></NavigationFeedbackLink>
       </div>
     </header>
+    </EventScheduleFixedHeader>
 
     <section className={styles.calendar} aria-label="Events calendar">
-      <div className={styles.toolbar}>
-        <div className={styles.monthControls}>
-          <button type="button" className={styles.iconButton} aria-label="Previous season" onClick={() => moveSeason(-1)}><ChevronLeft size={14} /></button>
-          <h2 aria-live="polite">Season {season.label}</h2>
-          <button type="button" className={styles.iconButton} aria-label="Next season" onClick={() => moveSeason(1)}><ChevronRight size={14} /></button>
-        </div>
+      {!desktop ? <div className={styles.toolbar}>
+        {seasonNavigation}
         <div className={styles.toolbarActions}>
           <button type="button" className={styles.button} onClick={goToday}>Today</button>
-          <button type="button" className={styles.button} disabled={state.loading || !state.signedIn} onClick={state.refresh} aria-label="Refresh Event Schedule">
-            {state.loading ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}<span>Refresh</span>
-          </button>
+          {refreshButton}
         </div>
       {!phone?<div className={styles.filters}>
         <label className={styles.select}><span className="sr-only">Event type</span><select aria-label="Event type filter" value={type} onChange={event => setType(event.target.value)}><option value="all">All types</option><option value="local_event">Local Event</option><option value="dry_hire">Dry Hire</option></select><ChevronDown size={14} aria-hidden="true" /></label>
       </div>:null}
-      </div>
+      </div> : null}
 
       {state.error ? <p role="alert" className={styles.error}>{state.error}</p> : null}
       {state.setupNotice ? <p role="alert" className={styles.warning}>{state.setupNotice}</p> : null}
       {state.truncated && showData ? <p role="alert" className={styles.warning}>This period has too many events or schedule entries to display in full. The calendar is incomplete; review another date range.</p> : null}
       {state.authReady && !state.signedIn ? <p role="status" className={styles.warning}>Sign in to view Event Schedule.</p> : null}
       <SeasonScheduleTimeline entries={showData?filtered:[]} months={season.months} today={today} loading={state.loading}
-        selectedEntryId={selectedEntryId} onSelectEntry={selectEntry} />
+        selectedEntryId={selectedEntryId} onSelectEntry={selectEntry} desktopHeader={desktop} headerDock={headerDock} />
       <footer className={styles.calendarFoot}>
         {state.loading ? <span role="status" className={styles.loading}><Loader2 size={14} className="animate-spin" />Loading schedule…</span>
           : state.updatedAt && !state.error ? <span>Updated {new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Dubai" }).format(state.updatedAt)} · Dubai</span> : <span>Dubai dates</span>}
