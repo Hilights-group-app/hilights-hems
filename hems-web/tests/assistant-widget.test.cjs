@@ -23,7 +23,7 @@ function mount(options={}){
  const app={requests,events,navigation,storage,
   render(){cursor=0;const tree=Component();while(effects.length)effects.shift()();return tree;},
   async settle(){await tick();app.render();await tick();return app.render();},
-  async open(){nodes(app.render(),n=>n.props?.['aria-label']==='Open HEMS Assistant')[0].props.onClick();app.render();return app.settle();},
+  async open(){nodes(app.render(),n=>n.props?.['aria-label']==='Open EMS Assistant')[0].props.onClick();app.render();return app.settle();},
   async send(content){let tree=app.render();nodes(tree,n=>n.type==='textarea')[0].props.onChange({target:{value:content}});tree=app.render();nodes(tree,n=>n.type==='form')[0].props.onSubmit({preventDefault(){}});return app.settle();},
   auth(owner){authListener('SIGNED_IN',owner?{user:{id:owner}}:null);},
   branch(next){branch=next;app.render();app.render();},
@@ -36,6 +36,7 @@ test('signed-in users get the launcher and setup is explicit when no key is conf
  const out=mount({signedOut:true});assert.equal(await out.settle(),null);out.unmount();
  const app=mount({enabled:false});await app.settle();let tree=await app.open();
  assert.ok(nodes(tree,n=>n.props?.role==='dialog').length);assert.equal(nodes(tree,n=>n.type==='textarea')[0].props.disabled,true);
+ assert.ok(JSON.stringify(tree).includes('EMS Assistant'));assert.ok(!JSON.stringify(tree).includes('HEMS Assistant'));
  assert.equal(nodes(tree,n=>n.type==='button'&&['How much LED 2.9 is available?','Add an event to the calendar','Create a Local Event draft'].some(t=>JSON.stringify(n.props.children).includes(t))).length,0);
  assert.ok(JSON.stringify(tree).includes('not enabled yet'));app.unmount();
 });
@@ -60,7 +61,7 @@ test('switching branch or account discards previews and late responses',async()=
   let resolve;const app=mount({respond:()=>new Promise(done=>resolve=done)});await app.settle();await app.open();await app.send('stock');
   if(change==='branch')app.branch('ksa');else{app.auth(id(98));app.render();app.render();}
   resolve(Response.json({text:'OLD ACCOUNT STOCK',proposals:[]}));const tree=await app.settle();
-  assert.ok(!JSON.stringify(tree).includes('OLD ACCOUNT STOCK'));assert.equal(nodes(tree,n=>n.props?.['aria-label']==='Open HEMS Assistant')[0].props['aria-expanded'],false);app.unmount();
+  assert.ok(!JSON.stringify(tree).includes('OLD ACCOUNT STOCK'));assert.equal(nodes(tree,n=>n.props?.['aria-label']==='Open EMS Assistant')[0].props['aria-expanded'],false);app.unmount();
  }
 });
 test('a delayed initial session cannot resurrect a signed-out account',async()=>{

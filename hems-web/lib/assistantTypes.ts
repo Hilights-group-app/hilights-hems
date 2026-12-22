@@ -10,6 +10,10 @@ export type AssistantStock = {
   ref: string;
   name: string;
   category: string;
+  kind?: "led_screen" | "cable" | "equipment";
+  modelName?: string;
+  modelRef?: string;
+  cabinetSize?: string;
   total: number;
   available: number;
   physicalAvailable: number;

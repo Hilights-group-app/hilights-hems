@@ -115,9 +115,9 @@ export default function HemsAssistant() {
   if (!owner || !branch || pathname === "/login") return null;
   const label = branch === "ksa" ? "KSA" : "UAE";
   return <div className={styles.assistant} style={{ "--assistant-keyboard": keyboard + "px" } as CSSProperties}>
-    {open ? <section id="hems-assistant" className={styles.panel} role="dialog" aria-label={"HEMS Assistant · " + label}
+    {open ? <section id="hems-assistant" className={styles.panel} role="dialog" aria-label={"EMS Assistant · " + label}
       onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation();close(); } }}>
-      <header className={styles.heading}><Bot size={20}/><div><strong>HEMS Assistant</strong><small>{branch === "ksa" ? "🇸🇦 KSA" : "🇦🇪 UAE"}</small></div>
+      <header className={styles.heading}><Bot size={20}/><div><strong>EMS Assistant</strong><small>{branch === "ksa" ? "🇸🇦 KSA" : "🇦🇪 UAE"}</small></div>
         <button type="button" aria-label="New chat" title="New chat" disabled={busy} onClick={() => { setMessages([]);setSaved({});setError(""); }}><Trash2 size={16}/></button>
         <button type="button" aria-label="Close assistant" onClick={close}><X size={19}/></button>
       </header>
@@ -140,13 +140,13 @@ export default function HemsAssistant() {
         {!online ? <p className={styles.notice} role="status">Connect online to use the assistant.</p> : null}
       </div>
       <form className={styles.composer} onSubmit={event => void send(event)}>
-        <textarea ref={inputRef} aria-label="Message HEMS Assistant" placeholder="Ask about stock, events or drafts…" dir="auto" rows={2} maxLength={4000}
+        <textarea ref={inputRef} aria-label="Message EMS Assistant" placeholder="Ask about stock, events or drafts…" dir="auto" rows={2} maxLength={4000}
           value={input} disabled={busy || !online || enabled !== true} onChange={event => setInput(event.target.value)}
           onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault();event.currentTarget.form?.requestSubmit(); } }}/>
         <button type="submit" aria-label="Send message" disabled={busy || !input.trim() || !online || enabled !== true}><Send size={18}/></button>
       </form>
     </section> : null}
-    <button ref={launcher} type="button" className={styles.launcher} aria-label={open ? "Close HEMS Assistant" : "Open HEMS Assistant"}
+    <button ref={launcher} type="button" className={styles.launcher} aria-label={open ? "Close EMS Assistant" : "Open EMS Assistant"}
       aria-expanded={open} aria-controls={open ? "hems-assistant" : undefined} onClick={() => open ? close() : setOpen(true)}>
       {open ? <X size={21}/> : <MessageCircle size={23}/>}
     </button>

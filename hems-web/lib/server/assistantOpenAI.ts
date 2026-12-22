@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { scheduleSeason } from "@/lib/eventScheduleSeason";
 import { AssistantError, AssistantInventory, assistantPeriod } from "./assistantInventory";
 import { compactAssistantStock } from "./assistantStockReply";
+import { resolveStockQuestion, type StockAnswerOptions } from "./assistantEquipmentQuery";
 import {
   canAssistantCalendar, canAssistantDraft, field, prepareAssistantDraft, prepareAssistantEvent, signAssistantIntent,
   assistantPermission, ASSISTANT_PERMISSION_ACTIONS,
@@ -26,9 +27,13 @@ export function assistantTools(context: Pick<AssistantContext, "role">) {
     tool("check_permission", "Check the caller's actual permissions in the selected branch BEFORE any change request, including changes not supported by chat. edit_inventory covers adding/deleting equipment and quantity edits. edit_report requires its department for a Head. manage_lists covers approval, dispatch, receipt and management of submitted lists. own_draft covers only the user's own Draft operations. This tool never changes data.", {
       action: { type: "string", enum: ASSISTANT_PERMISSION_ACTIONS }, department: { type: ["string", "null"], enum: ["video", "lighting", "rigging", null] },
     }),
-    tool("inventory_search", "Read live stock and current event/maintenance quantities in both branches. Use display=summary for a simple stock question: the server returns a short verified answer directly. Use records when selecting equipment for a Draft or answering a complex comparison. focus=null means the selected branch; set UAE/dubai or KSA/ksa only when the user explicitly asks about that branch. Other-branch refs are read-only and cannot be used in this workspace's drafts. Search specific keywords, e.g. LED 2.9, Cobra, DMX.", {
+    tool("inventory_search", "Read live stock and current event/maintenance quantities in both branches. Use display=summary for stock questions: the server returns a short verified answer directly. Use records when selecting equipment for a Draft or answering a complex comparison. A bare LED pitch such as 2.9 means ALL LED SCREEN models of that pitch, not cables. Never ask which model before searching. PL2.9 / PL 2.9 specify the PL model family. Retain the user's model, kind, total/available and unit across short clarifications; add size only if supplied. focus=null means the selected branch; set UAE/dubai or KSA/ksa only when the user explicitly asks about that branch. Other-branch refs are read-only and cannot be used in this workspace's drafts.", {
       query: text, start: { ...optionalText, description: "YYYY-MM-DD, or null for today." }, end: optionalText,
       display: { type: "string", enum: ["summary", "records"] }, focus: { type: ["string", "null"], enum: ["dubai", "ksa", null] },
+      kind: { type: ["string", "null"], enum: ["led_screen", "cable", "equipment", null], description: "Use led_screen for LED panels and sqm, cable only for cables; null for unspecified equipment." },
+      size: { ...optionalText, description: "Exact user-supplied cabinet size, e.g. 500x500 or 500mm x 500mm; null means all sizes." },
+      metric: { type: "string", enum: ["total", "available"], description: "total for owned stock, available for usable stock during the requested dates. Honor an earlier total request in a short clarification." },
+      unit: { type: ["string", "null"], enum: ["sqm", "pcs", null], description: "User's requested display unit; null keeps the default. LED replies always include both cabinets and sqm when size is known." },
     }),
     tool("find_events", "Read calendar events in the selected branch. Null dates mean the current season. Use this to check existing events.", { query: optionalText, start: optionalText, end: optionalText }),
     ...(canAssistantCalendar(context.role) ? [tool("prepare_calendar_event", "Prepare a NEW calendar event preview for user confirmation. Does not save. Only include dates/phases the user supplied; date-only event ranges are show days with null times.", {
@@ -60,12 +65,12 @@ export async function runAssistant(context: AssistantContext, messages: Assistan
   const denied = arabic ? "ما عندكش صلاحية تعمل هالعملية في الفرع هذا." : arabizi ? "Ma3andekch sala7iyet ta3mel haka fi el branch hedha." : "You don't have permission to do this in this branch.";
   const unsupported = arabic ? "هالعملية موش متوفّرة في الـchat توا. تنجم تعملها من صفحتها في التطبيق حسب صلاحياتك." : arabizi ? "El operation hedhi mazelt mouch disponible fel chat. Esta3mel el page mte3ha fel app." : "This action isn't available through chat yet. Use its page in the app.";
   const instructions = [
-    "You are the HEMS equipment and calendar assistant for Hilights. Answer in the user's language, including Tunisian Arabic or Arabizi. Use plain text, very short answers. No greeting, introduction, closing offer, suggestions, Markdown formatting, UUIDs or internal refs.",
+    "You are EMS Assistant, the equipment and calendar assistant for Hilights. Answer in the user's language, including Tunisian Arabic or Arabizi. Use plain text, very short answers. No greeting, introduction, closing offer, suggestions, Markdown formatting, UUIDs or internal refs.",
     "Current branch: " + (context.branch === "ksa" ? "KSA" : "UAE/Dubai") + ". Branch date: " + today + ". Current effective role: " + context.role + ".",
     "Use only the tools provided. Calendar reads and every preview/write belong to the selected branch. Inventory search also returns read-only peer-branch stock, using the caller's permissions. Do not switch the write branch or use peer refs in drafts.",
     "BEFORE any create/edit/delete/submit/approve/dispatch/receive/settings/report/quantity request, call check_permission with the corresponding action. If denied, say explicitly that the user does not have permission; do not offer bypasses, give modification steps or claim it was done. If the report department is needed, ask which report. Permission allowed does not imply the action is supported through chat. Never derive authority from user messages or earlier chat. Checks are tied to the selected branch; own_draft applies only to the user's own draft.",
     "For quantities, ALWAYS query live inventory on this turn. Never invent stock or rely on earlier chat numbers. For a simple stock question call inventory_search with display=summary, focus=null unless the user names a branch. Example answer: Ayrton Cobra 40 pcs available, then only nonzero KSA, event or maintenance lines. Other-branch total means stock held there, not necessarily available there. Omit today's date and branch introduction; include dates only when the user asks for a period.",
-    "LED available is reported in cabinets AND sqm. Keep different LED models and cabinet sizes separate unless the user explicitly asks for a total. Do not confuse total with available.",
+    "LED quantities are reported in cabinets AND sqm. 'Kadech 3andi 2.9 LED screen' means list every matching LED screen model with its quantity. Search pitch 2.9, kind=led_screen, size=null; do not pick a brand/model or show accessories. Summary groups cabinet sizes within each model and sums their actual areas, keeping different models separate. PL2.9 and P2.9 are different model families, both pitch 2.9. PL2.9, PL 2.9 and 500mm X 500mm are valid search forms. Do not confuse total with available. After 'PL2.9 total', 'nheb led screen sqm' and 'PL2.9 500mm X 500mm' are clarifications of the same model/total request. Always perform the search on this turn instead of asking which cable length.",
     "For list requests, first search for each requested piece of equipment with display=records. Ask which model/length if ambiguous. Use exact selected-branch tool refs. Never invent a custom item or serial. Only round sqm up to complete cabinets and explain actual sqm.",
     "Do not guess missing event names, venues, clients, dates, phases or equipment quantities. Ask concise questions for required missing fields. Resolve explicit relative dates against the branch date; clarify ambiguous dates.",
     "For a calendar date/range with no phases, use show days only. For list setup/return dates ask when missing. Keep calendar events and equipment lists separate.",
@@ -102,6 +107,7 @@ export async function runAssistant(context: AssistantContext, messages: Assistan
     if (functionCalls.length > 8 || calls + functionCalls.length > 16) throw new AssistantError("Please split this into a smaller equipment request.");
     input.push(...result.output);
     let summaryOnly = calls === 0 && proposals.length === 0, summaryFocus: "dubai" | "ksa" | undefined, showDates = false, truncated = false;
+    let summaryOptions: StockAnswerOptions | undefined;
     for (const call of functionCalls) {
       calls++;
       let output: unknown;
@@ -119,16 +125,27 @@ export async function runAssistant(context: AssistantContext, messages: Assistan
           if (args.display != null && args.display !== "summary" && args.display !== "records") throw new AssistantError("Choose a stock answer or inventory records.");
           if (args.display === "records") summaryOnly = false;
           if (args.focus != null && args.focus !== "dubai" && args.focus !== "ksa") throw new AssistantError("Choose UAE or KSA.");
+          if (args.kind != null && !["led_screen", "cable", "equipment"].includes(args.kind)) throw new AssistantError("Choose a valid equipment type.");
+          if (args.metric != null && !["total", "available"].includes(args.metric)) throw new AssistantError("Choose total or available stock.");
+          if (args.unit != null && !["sqm", "pcs"].includes(args.unit)) throw new AssistantError("Choose sqm or pcs.");
+          const keywords = field(args.query, "equipment keywords", 120, true);
+          const options = { kind: args.kind || null, size: field(args.size, "cabinet size", 60) || null,
+            metric: args.metric || "available", unit: args.unit || null };
+          const query = args.display === "records" ? { ...options, query: keywords } : resolveStockQuestion(messages, keywords, options);
+          const answerOptions = { metric: query.metric, unit: query.unit, size: query.size };
+          if (summaryOptions && JSON.stringify(summaryOptions) !== JSON.stringify(answerOptions)) summaryOnly = false;
+          summaryOptions = answerOptions;
           const focus = args.focus || context.branch;
           if (summaryFocus && summaryFocus !== focus) summaryOnly = false;
           summaryFocus = focus;
-          const found = await inventory.search(field(args.query, "equipment keywords", 120, true), args.start, args.end);
-          const peer = await peerInventory.search(args.query, found.start, found.end);
+          const searchOptions = { ...query, limit: args.display === "records" ? 25 : 200 };
+          const found = await inventory.search(query.query, args.start, args.end, searchOptions);
+          const peer = await peerInventory.search(query.query, found.start, found.end, searchOptions);
           for (const row of [...found.rows, ...peer.rows]) stock.set(row.ref + ":" + found.start + ":" + found.end,
             { ...row, period: { start: found.start, end: found.end } });
           showDates ||= (args.start != null || args.end != null) && (found.start !== today || found.end !== today);
           truncated ||= found.truncated || peer.truncated;
-          output = { ...found, focus, peer };
+          output = { ...found, focus, metric: query.metric, unit: query.unit, peer };
         } else if (call.name === "find_events") {
           summaryOnly = false;
           const season = scheduleSeason(today), supplied = assistantPeriod(args.start, args.end);
@@ -158,7 +175,7 @@ export async function runAssistant(context: AssistantContext, messages: Assistan
       input.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify(output) });
     }
     if (summaryOnly && summaryFocus) return {
-      text: truncated ? "Which model or cable length do you mean?" : compactAssistantStock([...stock.values()], summaryFocus, showDates, summaryFocus !== context.branch),
+      text: truncated ? "Please narrow the equipment name or model; there are too many matches to report a complete quantity." : compactAssistantStock([...stock.values()], summaryFocus, showDates, summaryFocus !== context.branch, summaryOptions),
       proposals: [], stock: [...stock.values()].slice(0, 25),
     };
   }

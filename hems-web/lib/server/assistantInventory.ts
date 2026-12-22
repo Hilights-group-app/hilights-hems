@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AssistantStock } from "@/lib/assistantTypes";
 import { stockCabinetArea } from "@/lib/inventoryStockData";
 import { dailyDate } from "@/lib/calendarDailySchedule";
+import { cabinetSizeKey, equipmentSearchQuery, equipmentTokenMatches, normalizeEquipment, type StockSearchOptions } from "./assistantEquipmentQuery";
 
 type Row = Record<string, any>;
 export type InventoryChoice = {
@@ -21,10 +22,6 @@ export function assistantPeriod(start: unknown, end: unknown) {
   if (typeof start !== "string" || typeof end !== "string" || !dailyDate(start) || !dailyDate(end)
     || end < start || Date.parse(end) - Date.parse(start) > 365 * 86400000) throw new AssistantError("Choose valid start and end dates, at most 366 days apart.");
   return { start, end };
-}
-function normalize(value: string) {
-  return value.toLowerCase().replace(/[٠-٩]/g, digit => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
-    .replace(/,/g, ".").replace(/\bp(?=\d)/g, "").replace(/[^\p{L}\p{N}.]+/gu, " ").trim();
 }
 const number = (value: unknown) => Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0;
 
@@ -98,7 +95,7 @@ export class AssistantInventory {
       }).sort((a, b) => a.id.localeCompare(b.id));
       choices.push({
         recordType: "item", recordId: item.id, parentId: null, block: item.fixture_type || null,
-        stock: { ref: "item:" + item.id, name: item.name, category: place.cat.name + " / " + place.sub.name,
+        stock: { ref: "item:" + item.id, name: item.name, kind: "equipment", category: place.cat.name + " / " + place.sub.name,
           total: units.length, available: units.reduce((n, unit) => n + unit.available, 0),
           physicalAvailable: units.reduce((n, unit) => n + unit.physical, 0),
           inUse: units.filter(unit => unit.status === "in_use").length,
@@ -110,7 +107,7 @@ export class AssistantInventory {
       const place = location(model.subcategory_id);if (!place || place.sub.type === "led_screen_units" || model.item_type === "cable") continue;
       choices.push({
         recordType: "matrix_model", recordId: model.id, parentId: null, block: model.block_name || null, units: [],
-        stock: { ref: "matrix_model:" + model.id, name: model.name, category: place.cat.name + " / " + place.sub.name,
+        stock: { ref: "matrix_model:" + model.id, name: model.name, kind: "equipment", category: place.cat.name + " / " + place.sub.name,
           total: number(model.total_qty), available: available("matrix_model", model.id),
           physicalAvailable: available("matrix_model", model.id, "physical_available"),
           inUse: number(model.in_use_qty), maintenance: number(model.maintenance_qty), unit: "pcs" },
@@ -125,6 +122,8 @@ export class AssistantInventory {
       const label = led ? [row.cabinet_model, row.size].filter(Boolean).join(" · ") : row.cable_length;
       const stock: AssistantStock = {
         ref: "matrix_row:" + row.id, name: model.name + (label ? " - " + label : ""), category: place.cat.name + " / " + place.sub.name,
+        kind: led ? "led_screen" : model.item_type === "cable" ? "cable" : "equipment",
+        modelName: model.name, modelRef: "matrix_model:" + parentId, ...(led ? { cabinetSize: row.size || "" } : {}),
         total: count, available: available("matrix_row", row.id), physicalAvailable: available("matrix_row", row.id, "physical_available"),
         inUse: number(row.in_use_qty), maintenance: number(row.maintenance_qty), unit: led ? "cab" : "pcs",
       };
@@ -183,16 +182,18 @@ export class AssistantInventory {
     });
     return rows;
   }
-  async search(query: string, start: unknown = null, end: unknown = null) {
+  async search(query: string, start: unknown = null, end: unknown = null, options: StockSearchOptions = {}) {
     const state = await this.read(start, end);
-    const tokens = normalize(query).split(/\s+/).filter(Boolean).map(token =>
-      ["شاشة", "شاشات", "screen", "screens", "ecran"].includes(token) ? "led" : token);
-    if (!tokens.length || query.length > 120) throw new AssistantError("Enter a short equipment name or model.");
+    const parsed = equipmentSearchQuery(query, options);
+    if ((!parsed.terms.length && !parsed.kind && !parsed.size) || query.length > 120) throw new AssistantError("Enter a short equipment name or model.");
     const matches = state.choices.filter(choice => {
-      const text = normalize(choice.stock.name + " " + choice.stock.category);
-      return tokens.every(token => text.includes(token));
+      if (parsed.kind && choice.stock.kind !== parsed.kind) return false;
+      if (parsed.size && cabinetSizeKey(choice.stock.cabinetSize) !== parsed.size) return false;
+      const text = normalizeEquipment(choice.stock.name + " " + choice.stock.category);
+      return parsed.terms.every(token => equipmentTokenMatches(text, token));
     });
+    const limit = Math.min(200, Math.max(1, options.limit || 25));
     return { branch: this.branch, start: state.start, end: state.end, matches: matches.length,
-      truncated: matches.length > 25, rows: await this.stockDetails(matches.slice(0, 25)) };
+      truncated: matches.length > limit, rows: await this.stockDetails(matches.slice(0, limit)) };
   }
 }
