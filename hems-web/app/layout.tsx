@@ -8,6 +8,7 @@ import TopBar from "@/components/TopBar";
 import MobileDraftDock from "@/components/MobileDraftDock";
 import AppShellClient from "@/components/AppShellClient";
 import BranchWorkspace from "@/components/BranchWorkspace";
+import HemsAssistant from "@/components/HemsAssistant";
 
 export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover" };
 
@@ -63,6 +64,7 @@ export default function RootLayout({
         <TopBar />
         <AppShellClient>{children}</AppShellClient>
         <MobileDraftDock />
+        <HemsAssistant />
         </BranchWorkspace>
         </ActionNotificationsProvider>
         </div>
