@@ -17,7 +17,7 @@ export default function HomePage() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-gray-50 p-3">
+    <div className="bg-gray-50 p-3">
       <div className="mx-auto w-full rounded-xl border border-gray-200 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)] sm:p-5">
         {/* Header */}
         <div className="min-w-0">

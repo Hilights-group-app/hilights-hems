@@ -13,12 +13,13 @@ import styles from "./HemsAssistant.module.css";
 
 type Saved = { kind: "event" | "draft"; id: string; title: string; href: string; message: string };
 type ChatMessage = AssistantMessage & { id: string; proposals?: AssistantProposal[]; stock?: AssistantStock[] };
+type ChatViewport = { height: number; width: number; bottom: number; right: number; keyboard: boolean };
 export default function HemsAssistant() {
   const pathname = usePathname(), router = useRouter(), branch = useInventoryBranch();
   const [owner, setOwner] = useState(""), [open, setOpen] = useState(false), [input, setInput] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [enabled, setEnabled] = useState<boolean | null>(null), [online, setOnline] = useState(true);
-  const [saved, setSaved] = useState<Record<string, Saved>>({}), [keyboard, setKeyboard] = useState(0);
+  const [saved, setSaved] = useState<Record<string, Saved>>({}), [viewport, setViewport] = useState<ChatViewport | null>(null);
   const controller = useRef<AbortController | null>(null), identity = useRef(""), running = useRef(false);
   const authenticatedOwner = useRef("");
   const inputRef = useRef<HTMLTextAreaElement | null>(null), scrollRef = useRef<HTMLDivElement | null>(null), launcher = useRef<HTMLButtonElement | null>(null);
@@ -56,17 +57,32 @@ export default function HemsAssistant() {
         setEnabled(value.enabled === true);setError("");
       } })
       .catch(reason => { if (active && !abort.signal.aborted) setError(reason.message || "Assistant unavailable."); });
-    inputRef.current?.focus();
     return () => { active = false;abort.abort(); };
   }, [open, owner, branch, context]);
-  useEffect(() => { scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" }); }, [messages, busy, saved, error]);
+  useEffect(() => {
+    // Touch users open the keyboard explicitly; opening the chat stays compact.
+    if (open && enabled && window.matchMedia?.("(hover: hover) and (pointer: fine)").matches) inputRef.current?.focus({ preventScroll: true });
+  }, [open, enabled]);
+  useEffect(() => { scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: viewport?.keyboard ? "auto" : "smooth" }); }, [messages, busy, saved, error, viewport?.height, viewport?.keyboard]);
   useEffect(() => {
     if (!open) return;
-    const viewport = window.visualViewport, sync = () => setKeyboard(viewport ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0);
-    sync();viewport?.addEventListener("resize", sync);viewport?.addEventListener("scroll", sync);
-    return () => { viewport?.removeEventListener("resize", sync);viewport?.removeEventListener("scroll", sync);setKeyboard(0); };
+    const visual = window.visualViewport;
+    let fullHeight = window.innerHeight, lastWidth = window.innerWidth;
+    const sync = () => {
+      if (window.innerWidth !== lastWidth) { fullHeight = window.innerHeight;lastWidth = window.innerWidth; }
+      else fullHeight = Math.max(fullHeight, window.innerHeight);
+      const height = visual?.height || window.innerHeight, width = visual?.width || window.innerWidth;
+      const bottom = Math.max(0, window.innerHeight - height - (visual?.offsetTop || 0));
+      const right = Math.max(0, window.innerWidth - width - (visual?.offsetLeft || 0));
+      const touch = window.matchMedia?.("(pointer: coarse)").matches;
+      const keyboard = (visual?.scale || 1) < 1.2 && (bottom > 120 || Boolean(touch && height < fullHeight - 120));
+      const next = { height, width, bottom, right, keyboard };
+      setViewport(current => current && Object.keys(next).every(key => current[key as keyof ChatViewport] === next[key as keyof ChatViewport]) ? current : next);
+    };
+    sync();visual?.addEventListener("resize", sync);visual?.addEventListener("scroll", sync);window.addEventListener("resize", sync);
+    return () => { visual?.removeEventListener("resize", sync);visual?.removeEventListener("scroll", sync);window.removeEventListener("resize", sync);setViewport(null); };
   }, [open]);
-  function close() { setOpen(false);launcher.current?.focus(); }
+  function close() { inputRef.current?.blur();setOpen(false);launcher.current?.focus({ preventScroll: true }); }
   async function post(body: Record<string, unknown>) {
     const abort = new AbortController();controller.current = abort;
     const response = await fetch("/api/assistant", { method: "POST", credentials: "same-origin", cache: "no-store",
@@ -114,7 +130,9 @@ export default function HemsAssistant() {
   }
   if (!owner || !branch || pathname === "/login") return null;
   const label = branch === "ksa" ? "KSA" : "UAE";
-  return <div className={styles.assistant} style={{ "--assistant-keyboard": keyboard + "px" } as CSSProperties}>
+  return <div className={styles.assistant} data-assistant-open={open ? "true" : undefined} data-assistant-keyboard={viewport?.keyboard ? "true" : undefined}
+    style={viewport ? { "--assistant-viewport-height": viewport.height + "px", "--assistant-viewport-width": viewport.width + "px",
+      "--assistant-viewport-bottom": viewport.bottom + "px", "--assistant-viewport-right": viewport.right + "px" } as CSSProperties : undefined}>
     {open ? <section id="hems-assistant" className={styles.panel} role="dialog" aria-label={"EMS Assistant · " + label}
       onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation();close(); } }}>
       <header className={styles.heading}><Bot size={20}/><div><strong>EMS Assistant</strong><small>{branch === "ksa" ? "🇸🇦 KSA" : "🇦🇪 UAE"}</small></div>
@@ -140,8 +158,8 @@ export default function HemsAssistant() {
         {!online ? <p className={styles.notice} role="status">Connect online to use the assistant.</p> : null}
       </div>
       <form className={styles.composer} onSubmit={event => void send(event)}>
-        <textarea ref={inputRef} aria-label="Message EMS Assistant" placeholder="Ask about stock, events or drafts…" dir="auto" rows={2} maxLength={4000}
-          value={input} disabled={busy || !online || enabled !== true} onChange={event => setInput(event.target.value)}
+        <textarea ref={inputRef} aria-label="Message EMS Assistant" placeholder="Ask about stock, events or drafts…" dir="auto" rows={1} maxLength={4000}
+          value={input} disabled={!online || enabled !== true} onChange={event => setInput(event.target.value)}
           onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault();event.currentTarget.form?.requestSubmit(); } }}/>
         <button type="submit" aria-label="Send message" disabled={busy || !input.trim() || !online || enabled !== true}><Send size={18}/></button>
       </form>

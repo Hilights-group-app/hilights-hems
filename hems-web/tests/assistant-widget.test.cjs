@@ -4,7 +4,11 @@ const tick=()=>new Promise(setImmediate),jsx=(type,props)=>({type,props});
 function nodes(tree,check){const out=[];function visit(n){if(Array.isArray(n))return n.forEach(visit);if(!n||typeof n!=='object')return;if(check(n))out.push(n);visit(n.props?.children);}visit(tree);return out;}
 function mount(options={}){
  const hooks=[],effects=[],requests=[],events=[],navigation=[];let cursor=0,branch='dubai',authListener,sessionResolve;
- const window=new EventTarget();window.dispatchEvent=event=>{events.push(event.type);return true;};
+ const window=new EventTarget();window.dispatchEvent=event=>{events.push(event.type);return EventTarget.prototype.dispatchEvent.call(window,event);};
+ window.innerWidth=options.width||393;window.innerHeight=options.height||844;
+ window.visualViewport=Object.assign(new EventTarget(),{width:window.innerWidth,height:window.innerHeight,offsetTop:0,offsetLeft:0,scale:1});
+ window.matchMedia=query=>({matches:query.includes('pointer: coarse')?options.mouse!==true:options.mouse===true});
+ const focused=[],blurred=[],elements=new Map();
  const storage=new Map(),localStorage={setItem:(k,v)=>storage.set(k,v),getItem:k=>storage.get(k)||null};
  const initial=options.lateSession?new Promise(resolve=>sessionResolve=resolve):Promise.resolve({data:{session:options.signedOut?null:{user:{id:id(99)}}}});
  const react={
@@ -20,14 +24,16 @@ function mount(options={}){
   '@/lib/calendarEvents':{CALENDAR_EVENTS_EVENT:'calendar'},
   '@/lib/equipmentLists':{ACTIVE_EQUIPMENT_LIST_KEY:'active-list',ACTIVE_EQUIPMENT_LIST_EVENT:'active',EQUIPMENT_LISTS_EVENT:'lists',EQUIPMENT_LIST_ITEMS_EVENT:'items'},
  },{window,navigator:{onLine:true},fetch,localStorage,crypto:require('node:crypto'),CustomEvent,Event}).call(null,'components/HemsAssistant.tsx').default;
- const app={requests,events,navigation,storage,
-  render(){cursor=0;const tree=Component();while(effects.length)effects.shift()();return tree;},
+ const app={requests,events,navigation,storage,focused,blurred,
+  render(){cursor=0;const tree=Component();for(const node of nodes(tree,n=>Boolean(n.props?.ref))){const label=node.props['aria-label']||node.type;if(!elements.has(label))elements.set(label,{scrollHeight:1000,scrollTo(){},focus:()=>focused.push(label),blur:()=>blurred.push(label)});node.props.ref.current=elements.get(label);}while(effects.length)effects.shift()();return tree;},
   async settle(){await tick();app.render();await tick();return app.render();},
   async open(){nodes(app.render(),n=>n.props?.['aria-label']==='Open EMS Assistant')[0].props.onClick();app.render();return app.settle();},
   async send(content){let tree=app.render();nodes(tree,n=>n.type==='textarea')[0].props.onChange({target:{value:content}});tree=app.render();nodes(tree,n=>n.type==='form')[0].props.onSubmit({preventDefault(){}});return app.settle();},
   auth(owner){authListener('SIGNED_IN',owner?{user:{id:owner}}:null);},
   branch(next){branch=next;app.render();app.render();},
   resolveSession(owner){sessionResolve({data:{session:{user:{id:owner}}}});},
+  viewport(values){Object.assign(window.visualViewport,values);window.visualViewport.dispatchEvent(new Event('resize'));return app.render();},
+  resize(width,height){window.innerWidth=width;window.innerHeight=height;Object.assign(window.visualViewport,{width,height,offsetTop:0,offsetLeft:0});window.dispatchEvent(new Event('resize'));return app.render();},
   unmount(){for(const hook of hooks)hook.cleanup?.();},
  };
  app.render();return app;
@@ -66,4 +72,32 @@ test('switching branch or account discards previews and late responses',async()=
 });
 test('a delayed initial session cannot resurrect a signed-out account',async()=>{
  const app=mount({lateSession:true});app.auth(null);app.resolveSession(id(99));assert.equal(await app.settle(),null);app.unmount();
+});
+test('touch chat opens without summoning the keyboard, tracks Safari viewport height and panning, then closes cleanly',async()=>{
+ const app=mount();await app.settle();let tree=await app.open();
+ assert.deepEqual(app.focused,[]);assert.equal(tree.props['data-assistant-open'],'true');
+ assert.equal(tree.props.style['--assistant-viewport-height'],'844px');
+ tree=app.viewport({height:380,offsetTop:30});
+ assert.equal(tree.props['data-assistant-keyboard'],'true');assert.equal(tree.props.style['--assistant-viewport-height'],'380px');
+ assert.equal(tree.props.style['--assistant-viewport-bottom'],'434px');
+ tree=app.viewport({offsetTop:60});assert.equal(tree.props.style['--assistant-viewport-bottom'],'404px');
+ tree=app.viewport({height:844,offsetTop:0});assert.equal(tree.props['data-assistant-keyboard'],undefined);
+ nodes(tree,n=>n.props?.['aria-label']==='Close assistant')[0].props.onClick();tree=app.render();tree=app.render();
+ assert.deepEqual(app.blurred,['Message EMS Assistant']);assert.equal(nodes(tree,n=>n.props?.role==='dialog').length,0);assert.equal(tree.props.style,undefined);
+ app.unmount();
+});
+test('keyboard resizing the layout viewport is handled once and rotation restores the normal card',async()=>{
+ const app=mount();await app.settle();await app.open();let tree=app.resize(393,380);
+ assert.equal(tree.props['data-assistant-keyboard'],'true');assert.equal(tree.props.style['--assistant-viewport-bottom'],'0px');assert.equal(tree.props.style['--assistant-viewport-height'],'380px');
+ tree=app.resize(844,393);assert.equal(tree.props['data-assistant-keyboard'],undefined);assert.equal(tree.props.style['--assistant-viewport-width'],'844px');
+ app.unmount();
+ const desktop=mount({width:1440,height:900,mouse:true});await desktop.settle();await desktop.open();
+ tree=desktop.resize(1440,600);assert.equal(tree.props['data-assistant-keyboard'],undefined,'resizing a laptop window is not a keyboard opening');desktop.unmount();
+});
+test('waiting for a reply keeps the message field enabled and preserves the next question',async()=>{
+ let reply;const app=mount({respond:()=>new Promise(resolve=>reply=resolve)});await app.settle();await app.open();let tree=await app.send('Cobra?');
+ const textarea=nodes(tree,n=>n.type==='textarea')[0];assert.equal(textarea.props.disabled,false);
+ assert.equal(nodes(tree,n=>n.props?.['aria-label']==='Send message')[0].props.disabled,true);
+ textarea.props.onChange({target:{value:'LED 2.9?'}});app.render();reply(Response.json({text:'Cobra 40 pcs available',proposals:[]}));tree=await app.settle();
+ assert.equal(nodes(tree,n=>n.type==='textarea')[0].props.value,'LED 2.9?');assert.equal(app.requests.length,1);app.unmount();
 });

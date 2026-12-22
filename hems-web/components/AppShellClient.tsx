@@ -15,6 +15,7 @@ export default function AppShellClient({
   const pathname = usePathname();
   const isLoginPage = pathname === "/login";
   const isEventSchedule = pathname === "/events";
+  const isHomePage = pathname === "/";
   const desktopLayout = useAppLayout() === "desktop";
 
   if (isLoginPage) {
@@ -31,7 +32,7 @@ export default function AppShellClient({
         {isEventSchedule ? <div id="event-schedule-left" /> : desktopLayout ? <EquipmentListsSidebar /> : null}
       </aside>
 
-      <main data-hems-main className={`${isEventSchedule?"flex min-h-0 flex-col":"min-h-screen"} min-w-0 flex-1 px-2 py-2 hems-desktop:h-full hems-desktop:min-h-0 hems-desktop:overflow-y-auto hems-desktop:bg-white hems-desktop:[&>*]:!bg-white`}>
+      <main data-hems-main className={`${isEventSchedule?"flex min-h-0 flex-col":isHomePage?"min-h-0":"min-h-screen"} min-w-0 flex-1 px-2 py-2 hems-desktop:h-full hems-desktop:min-h-0 hems-desktop:overflow-y-auto hems-desktop:bg-white hems-desktop:[&>*]:!bg-white`}>
         <MaintenanceRequestBanner />
         {children}
       </main>
