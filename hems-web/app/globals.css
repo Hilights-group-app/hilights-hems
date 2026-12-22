@@ -83,6 +83,10 @@ body {
     margin: 10mm;
   }
 }
+@media (pointer: coarse) {
+  [data-hems-inventory-branch] { min-height: 44px; min-width: 44px; }
+}
+
 /* Mobile trial: the profile-menu switch restores the classic layout immediately. */
 html[data-hems-layout="compact"] {
   &[data-hems-mobile="new"] {
@@ -107,6 +111,10 @@ html[data-hems-layout="compact"] {
     padding: 8px 12px 12px;
   }
   &[data-hems-mobile="new"] [data-hems-mobile-brand] { display: block; }
+  &[data-hems-mobile="new"] [data-hems-inventory-branch] { min-height: 44px; min-width: 44px; }
+  @media (max-width: 360px) {
+    &[data-hems-mobile="new"] [data-hems-mobile-brand] { display: none; }
+  }
   &[data-hems-mobile="new"] [data-hems-brand-divider] { display: none; }
   &[data-hems-mobile="new"] [data-hems-search] {
     grid-column: 1 / -1;

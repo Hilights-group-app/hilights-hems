@@ -1,4 +1,5 @@
 "use client";
+import { isListCable, listCableDisplayName } from "@/lib/listCableDisplay";
 
 import { useDraftDescriptions, draftDescriptionKey } from "@/lib/useDraftDescriptions";
 import { canAppendDispatchedList } from "@/lib/equipmentLists";
@@ -93,6 +94,7 @@ type DetailedEquipmentList = EquipmentList & {
 };
 
 type ItemGroup = {
+  flatCable?: boolean;
   key: string;
   displayName: string;
   blockName: string | null;
@@ -233,6 +235,9 @@ function clearListDetailsCache(listId: string) {
 }
 
 const LIST_SELECT = `
+  branch_id,
+  branch_transfer_id,
+  peer_list_id,
   id,
   reference,
   list_type,
@@ -482,7 +487,9 @@ function groupItems(items: EquipmentListItem[]) {
   const groups = new Map<string, ItemGroup>();
 
   for (const item of items) {
+    const flatCable = isListCable(item);
     const isGenericMatrixChild =
+      !flatCable &&
       item.inventory_record_type === "matrix_row" &&
       item.metadata?.matrix_source === "generic" &&
       Boolean(item.parent_record_id);
@@ -503,7 +510,8 @@ function groupItems(items: EquipmentListItem[]) {
     } else {
       groups.set(key, {
         key,
-        displayName: item.display_name,
+        displayName: listCableDisplayName(item),
+        flatCable,
         blockName: item.block_name,
         items: [item],
       });
@@ -743,11 +751,12 @@ function pdfFileName(list: EquipmentList) {
 }
 
 function displayedStatusLabel(list: EquipmentList) {
+  if (list.branch_transfer_id && list.list_type === "transfer_out") return list.status === "closed" ? "Received at destination" : "In Transit";
   if (list.list_type === "transfer_out" && list.status === "closed") return "Delivery note";
   if (list.list_type === "transfer_in") {
     if (list.status === "active") return "Incoming";
     if (list.status === "partially_returned") return "Partly received";
-    if (list.status === "closed") return "Received in Dubai";
+    if (list.status === "closed") return `Received in ${list.branch_id === "ksa" ? "KSA" : "Dubai"}`;
   }
   if (list.list_type === "internal_use") return "Internal Use";
   return equipmentListStatusLabel(list.status);
@@ -1133,6 +1142,9 @@ export default function EquipmentListDetailsClient({
           categoryRank(leftCategory) - categoryRank(rightCategory) ||
           leftCategory.localeCompare(rightCategory);
         if (categoryOrder !== 0) return categoryOrder;
+        if (left.flatCable && right.flatCable) {
+          return left.displayName.localeCompare(right.displayName, undefined, { numeric: true });
+        }
         return left.displayName.localeCompare(right.displayName);
       })),
     [groups],
@@ -1261,7 +1273,7 @@ export default function EquipmentListDetailsClient({
     return Boolean(
       isMaintenanceList &&
         list?.status === "active" &&
-        (currentRole === "admin" ||
+        (currentRole === "admin" || currentRole === "technical_director" ||
           (currentRole === "head" &&
             currentDepartment.trim().toLowerCase() === (request.department || "").trim().toLowerCase())),
     );
@@ -1342,6 +1354,7 @@ export default function EquipmentListDetailsClient({
       clearTimeout(timer);
       timer = setTimeout(() => void refresh(), 120);
     }
+    window.addEventListener("hems:branch-refresh", schedule);
     const channel = supabase.channel(`draft-details:${listId}:${createBrowserId()}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "equipment_lists", filter: `id=eq.${listId}` }, schedule)
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "equipment_list_items", filter: `list_id=eq.${listId}` }, schedule)
@@ -1352,6 +1365,7 @@ export default function EquipmentListDetailsClient({
     return () => {
       cancelled = true;
       clearTimeout(timer);
+      window.removeEventListener("hems:branch-refresh", schedule);
       void supabase.removeChannel(channel);
     };
     // Realtime keeps collaborative edits current without refreshing on tab focus.
@@ -2122,6 +2136,7 @@ export default function EquipmentListDetailsClient({
         ? rackRowsByModel[firstItem.inventory_record_id] || []
         : [];
       const isMatrixChildCollection =
+        !group.flatCable &&
         firstItem.inventory_record_type === "matrix_row" &&
         firstItem.metadata?.matrix_source === "generic" &&
         Boolean(firstItem.parent_record_id);
@@ -2787,7 +2802,7 @@ export default function EquipmentListDetailsClient({
       setMessage(
         list.list_type === "maintenance"
           ? "Approved and sent for repair. The list is now in Maintenance Active."
-          : list.list_type === "transfer_out" ? "Dispatched. Delivery note saved; KSA stock updated for KSA destinations."
+          : list.list_type === "transfer_out" ? "Dispatched. Inter-branch stock stays In Transit until the destination confirms Received."
           : list.list_type === "transfer_in" ? (result.status === "closed" ? "Custom list approved. No inventory receipt is required." : "Approved. Equipment stays In KSA until Received in Dubai.")
           : "Approved and dispatched. Inventory availability has been updated.",
       );
@@ -3123,7 +3138,11 @@ export default function EquipmentListDetailsClient({
         </div>
       </div>
 
-      {list.list_type === "transfer_out" && (list.status === "closed" || ["active", "partially_returned"].includes(list.status)) ? (
+      {list.branch_transfer_id ? <div className="rounded-2xl border border-blue-200 bg-blue-50 p-4 text-[11px] text-blue-900">
+        <div className="font-bold">{list.list_type === "transfer_out" ? (list.status === "closed" ? "Received at destination" : "In Transit") : "Incoming branch transfer"}</div>
+        <p className="mt-1">{list.from_location_name} → {list.destination_name}. The destination branch confirms Received when equipment arrives.</p>
+      </div> : null}
+      {!list.branch_transfer_id && list.list_type === "transfer_out" && (list.status === "closed" || ["active", "partially_returned"].includes(list.status)) ? (
         <div className="rounded-2xl border border-blue-200 bg-blue-50 p-4 text-[11px] text-blue-900">
           <div className="font-bold">Delivery note</div>
           <p className="mt-1">Saved shipment history. Select equipment to return through Equipment in KSA and Transfer In.</p>
@@ -3195,7 +3214,7 @@ export default function EquipmentListDetailsClient({
             <div className="text-[11px] font-bold">
               {isMaintenanceList
                 ? "Maintenance Active"
-                : list.list_type === "transfer_in" ? "Incoming from KSA" : "Approved equipment list"}
+                : list.list_type === "transfer_in" ? `Incoming from ${list.from_location_name || "another branch"}` : "Approved equipment list"}
             </div>
             <div
               className={`mt-0.5 text-[10px] leading-4 ${
@@ -3204,7 +3223,7 @@ export default function EquipmentListDetailsClient({
             >
               {isMaintenanceList
                 ? `Equipment is at ${list.repair_company || "the repair company"}. Warehouse marks it Received, then Admin or the department Head confirms Tested.`
-                : list.list_type === "transfer_in" ? "Mark each item Received only when it arrives in Dubai. Its stock stays In KSA until then." : "This list is active and its equipment movement is being tracked."}
+                : list.list_type === "transfer_in" ? `Mark each item Received only when it arrives in ${list.branch_id === "ksa" ? "KSA" : "Dubai"}. Equipment stays In Transit until then.` : "This list is active and its equipment movement is being tracked."}
             </div>
           </div>
         </div>
@@ -3464,7 +3483,7 @@ export default function EquipmentListDetailsClient({
               const isGenericMatrix =
                 isGenericMatrixModel || isGenericMatrixRow;
               const isMatrixChildCollection =
-                isGenericMatrixRow && Boolean(firstItem.parent_record_id);
+                !group.flatCable && isGenericMatrixRow && Boolean(firstItem.parent_record_id);
               const isCustomItem =
                 firstItem.inventory_record_type === "item";
               const isSerializedGroup =

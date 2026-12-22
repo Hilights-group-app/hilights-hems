@@ -8,6 +8,7 @@ import {
   setUserId,
   setUserName,
   setUserRole,
+  setUserBranch,
 } from "@/lib/authStore";
 
 export default function LoginPage() {
@@ -44,7 +45,7 @@ export default function LoginPage() {
 
       const { data: profile, error: profileErr } = await supabase
         .from("profiles")
-        .select("full_name, role, department")
+        .select("full_name, role, branch_id, department")
         .eq("id", userId)
         .maybeSingle();
 
@@ -59,6 +60,7 @@ export default function LoginPage() {
       }
 
       setUserRole(profile.role ?? "viewer");
+      setUserBranch(profile.branch_id);
       setUserId(userId);
       setUserName(profile.full_name ?? "");
       setUserDepartment(profile.department ?? "");

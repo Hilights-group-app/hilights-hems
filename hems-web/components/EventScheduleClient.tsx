@@ -1,4 +1,5 @@
 "use client";
+import { workspaceBranch } from "@/lib/branchScope";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -22,24 +23,25 @@ import {
   filterScheduleEntries, mergeScheduleEvents, scheduleDateLabel,
   scheduleToday, scheduleDayEntries,
   submittedHireScheduleRecords, scheduleEntryKind,
-  type ScheduleEntry,
+  SCHEDULE_TYPE_OPTIONS, type ScheduleFilter, type ScheduleEntry,
 } from "@/lib/eventSchedule";
 import { scheduleSeason, seasonEntryDates } from "@/lib/eventScheduleSeason";
 import styles from "./EventSchedule.module.css";
 
 export default function EventScheduleClient() {
-  const [today, setToday] = useState(scheduleToday);
-  const [seasonYear, setSeasonYear] = useState(() => scheduleSeason(scheduleToday()).startYear);
-  const [selected, setSelected] = useState(scheduleToday);
+  const branch = workspaceBranch();
+  const localToday = () => scheduleToday(new Date(), branch === "ksa" ? "Asia/Riyadh" : "Asia/Dubai");
+  const [today, setToday] = useState(localToday);
+  const [seasonYear, setSeasonYear] = useState(() => scheduleSeason(localToday()).startYear);
+  const [selected, setSelected] = useState(localToday);
   const [selectedEntryId, setSelectedEntryId] = useState("");
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [sidebarType, setSidebarType] = useState<"local_event"|"dry_hire">("local_event");
-  const [type, setType] = useState("all");
+  const [type, setType] = useState<ScheduleFilter>("local_event");
   const pageRef = useRef<HTMLDivElement | null>(null);
   const [headerDock, setHeaderDock] = useState<HTMLDivElement | null>(null);
   const desktop = useAppLayout() === "desktop";
   const phone=usePhoneCalendar();
-  const activeType=desktop||phone?"all":type;
   const [panels, setPanels] = useState<{ left: HTMLElement | null; right: HTMLElement | null }>({ left: null, right: null });
   const [mobilePanel, setMobilePanel] = useState<"left" | "right" | null>(null);
   const season = useMemo(() => scheduleSeason(`${seasonYear}-09-01`), [seasonYear]);
@@ -51,7 +53,7 @@ export default function EventScheduleClient() {
   const creator = useCalendarEventForm(state.owner, activeSelected, (event,mode) => {
     if(mode==="create"||mode==="edit"){const date=event.start_date;setSeasonYear(scheduleSeason(date).startYear);setSelected(date);setMobilePanel(null);}state.refresh();
   },calendarAccess.canEdit);
-  const filtered = useMemo(() => filterScheduleEntries(entries, activeType, "all", ""), [entries, activeType]);
+  const filtered = useMemo(() => filterScheduleEntries(entries, type, "all", ""), [entries, type]);
   const selectedEntries = filtered.filter(entry => calendarGridIncludes(entry, activeSelected));
   // Sidebar categories stay independent of the main filter and show the whole season.
   const upcoming = useMemo(() => entries.flatMap(entry => {
@@ -71,7 +73,7 @@ export default function EventScheduleClient() {
   }, [desktop]);
 
   useEffect(() => {
-    const wake = () => setToday(scheduleToday());
+    const wake = () => setToday(localToday());
     window.addEventListener("focus", wake);
     document.addEventListener("visibilitychange", wake);
     return () => { window.removeEventListener("focus", wake); document.removeEventListener("visibilitychange", wake); };
@@ -84,7 +86,7 @@ export default function EventScheduleClient() {
     setSelected(`${seasonYear+delta}-09-01`);
   }
   function goToday() {
-    const date = scheduleToday();
+    const date = localToday();
     setToday(date); setSeasonYear(scheduleSeason(date).startYear); setSelected(date); setSelectedEntryId(""); setDetailsOpen(false);
   }
   function openSchedule(eventId:string) {
@@ -102,6 +104,11 @@ export default function EventScheduleClient() {
   }
   function changeSidebarType(next:"local_event"|"dry_hire"){
     setSidebarType(next);setSelectedEntryId("");setDetailsOpen(false);
+  }
+  function changeType(next: ScheduleFilter) {
+    setType(next);
+    if (next !== "all") setSidebarType(next);
+    setSelectedEntryId("");setDetailsOpen(false);
   }
   const dayPanel = <div className={styles.panel} data-schedule-day-panel>
     <div className={styles.sidebarTypeSwitch} role="group" aria-label="Sidebar event type">
@@ -157,7 +164,11 @@ export default function EventScheduleClient() {
   return <div ref={pageRef} className={styles.page} data-event-schedule data-schedule-view="season" data-phone-calendar={phone||undefined} data-desktop-calendar={desktop||undefined}>
     <EventScheduleFixedHeader enabled={desktop} anchorRef={pageRef} onDockChange={setHeaderDock}>
     <header className={styles.header} data-schedule-header>
-      <div className={styles.heading}><span className={styles.headingIcon}><CalendarDays size={15} aria-hidden="true" /></span><h1>Event Schedule</h1></div>
+      <div className={styles.heading}><span className={styles.headingIcon}><CalendarDays size={15} aria-hidden="true" /></span><h1>Event Schedule · {branch === "ksa" ? "KSA" : "Dubai"}</h1></div>
+      <div className={styles.scheduleTypeSwitch} role="group" aria-label="Event type filter">
+        {SCHEDULE_TYPE_OPTIONS.map(option => <button key={option.value} type="button" data-schedule-type={option.value}
+          aria-pressed={type === option.value} onClick={() => changeType(option.value)}>{option.label}</button>)}
+      </div>
       {desktop ? <div className={styles.headerSeasonControls}>{seasonNavigation}</div> : null}
       <div className={styles.headerActions}>
         {!desktop ? <>
@@ -165,7 +176,7 @@ export default function EventScheduleClient() {
           {creator.canCreate?<button type="button" className={styles.button} onClick={() => setMobilePanel("right")} aria-label="Add Event"><Plus size={14} />Add Event</button>:null}
         </> : null}
         {desktop ? refreshButton : null}
-        <EventSchedulePdfButton entries={filtered} month={season.start.slice(0,7)} type={activeType} owner={state.owner} updatedAt={state.updatedAt}
+        <EventSchedulePdfButton entries={entries} month={season.start.slice(0,7)} type={type} owner={state.owner} updatedAt={state.updatedAt}
           disabled={!showData||state.loading||state.truncated} />
         <NavigationFeedbackLink href="/" className={`${styles.button} ${styles.homeButton}`} aria-label="Home" title="Home" loadingLabel=""><House size={18} aria-hidden="true" /></NavigationFeedbackLink>
       </div>
@@ -179,9 +190,6 @@ export default function EventScheduleClient() {
           <button type="button" className={styles.button} onClick={goToday}>Today</button>
           {refreshButton}
         </div>
-      {!phone?<div className={styles.filters}>
-        <label className={styles.select}><span className="sr-only">Event type</span><select aria-label="Event type filter" value={type} onChange={event => setType(event.target.value)}><option value="all">All types</option><option value="local_event">Local Event</option><option value="dry_hire">Dry Hire</option></select><ChevronDown size={14} aria-hidden="true" /></label>
-      </div>:null}
       </div> : null}
 
       {state.error ? <p role="alert" className={styles.error}>{state.error}</p> : null}
@@ -192,7 +200,7 @@ export default function EventScheduleClient() {
         selectedEntryId={selectedEntryId} onSelectEntry={selectEntry} desktopHeader={desktop} headerDock={headerDock} />
       <footer className={styles.calendarFoot}>
         {state.loading ? <span role="status" className={styles.loading}><Loader2 size={14} className="animate-spin" />Loading schedule…</span>
-          : state.updatedAt && !state.error ? <span>Updated {new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Dubai" }).format(state.updatedAt)} · Dubai</span> : <span>Dubai dates</span>}
+          : state.updatedAt && !state.error ? <span>Updated {new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: branch === "ksa" ? "Asia/Riyadh" : "Asia/Dubai" }).format(state.updatedAt)} · {branch === "ksa" ? "KSA" : "Dubai"}</span> : <span>{branch === "ksa" ? "KSA dates" : "Dubai dates"}</span>}
       </footer>
     </section>
 

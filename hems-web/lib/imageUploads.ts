@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/client";
+import { workspaceBranch } from "@/lib/branchScope";
 import { createBrowserId } from "@/lib/browserId";
 
 export type PhotoPurpose = "item" | "avatar" | "report" | "led_report";
@@ -53,7 +54,7 @@ export async function uploadEquipmentPhoto(file: File, purpose: PhotoPurpose = "
   const blob = await compressEquipmentPhoto(file, purpose);
   const folder = purpose === "report" || purpose === "led_report" ? "unit-reports" : purpose === "avatar" ? "avatars" : "items";
   const extension = blob.type === "image/webp" ? "webp" : "jpg";
-  const path = `${folder}/thumbs/${createBrowserId()}.${extension}`;
+  const path = `${folder}/${workspaceBranch()}/thumbs/${createBrowserId()}.${extension}`;
   const client = createClient();
   const { error } = await client.storage.from("equipment-photos").upload(path, blob, {
     contentType: blob.type, cacheControl: "31536000", upsert: false,

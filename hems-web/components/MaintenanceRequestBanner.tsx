@@ -164,7 +164,7 @@ export default function MaintenanceRequestBanner() {
     : `${request.quantity} pc${request.quantity === 1 ? "" : "s"}`;
   const repairWorkflow = request.source_type === "maintenance";
   const canComplete =
-    role === "admin" ||
+    role === "admin" || role === "technical_director" ||
     (role === "head" && department === request.department.toLowerCase());
   const pendingAction =
     request.status === "pending_report" ||

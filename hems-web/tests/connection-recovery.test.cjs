@@ -29,7 +29,7 @@ function monitor() {
   window.addEventListener('hems:connection', () => states.push(api.connectionStatus()));
   return { ...api, time, window, document, navigator, states };
 }
-test('one transport failure shows Reconnecting, not Offline, then a healthy probe recovers', async () => {
+test('one transport failure starts checking without confirming Offline, then a healthy probe recovers', async () => {
   const m = monitor(); let calls = 0;
   m.registerConnectionProbe(async () => { calls++; return true; });
   m.connectionSuspected();
@@ -186,6 +186,6 @@ test('workspace uses one bounded own-profile probe and no unconditional 30-secon
   const source = read('components/OfflineWorkspace.tsx');
   assert.match(source, /registerConnectionProbe/); assert.match(source, /\.select\('id'\)\.eq\('id', id\)/);
   assert.match(source, /\.abortSignal\(signal\)/); assert.match(source, /result\.status > 0/);
-  assert.match(source, /Reconnecting…/); assert.match(source, /stopProbe\(\)/);
+  assert.match(source, /stopProbe\(\)/);
   assert.doesNotMatch(source, /setInterval\(/);
 });

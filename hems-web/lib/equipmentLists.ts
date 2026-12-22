@@ -21,6 +21,9 @@ export type InventoryLocation = {
 };
 
 export type EquipmentList = {
+  branch_id?: "dubai" | "ksa";
+  branch_transfer_id?: string | null;
+  peer_list_id?: string | null;
   id: string;
   reference: string;
   list_type: EquipmentListType;
@@ -72,9 +75,12 @@ export type EquipmentListItem = {
   created_at: string;
 };
 
-export const ACTIVE_EQUIPMENT_LIST_KEY = "hems:active-equipment-list-id";
+export const ACTIVE_EQUIPMENT_LIST_KEY = "hems:active-equipment-list-id:" + (() => {
+  try { return typeof window !== "undefined" && window.localStorage.getItem("hems:inventory-branch:v1") === "ksa" ? "ksa" : "dubai"; }
+  catch { return "dubai"; }
+})();
 export function canAppendDispatchedList(list: EquipmentList | null, manager: boolean) {
-  return Boolean(manager && list && ["local_event", "dry_hire", "transfer_out"].includes(list.list_type)
+  return Boolean(manager && list && !list.branch_transfer_id && ["local_event", "dry_hire", "transfer_out"].includes(list.list_type)
     && (["active", "partially_returned"].includes(list.status)
       || (list.list_type === "transfer_out" && list.status === "closed")));
 }

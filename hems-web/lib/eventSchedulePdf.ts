@@ -1,17 +1,23 @@
-import { filterScheduleEntries, scheduleDateLabel, scheduleToday, type ScheduleEntry } from "./eventSchedule";
+import { filterScheduleEntries, scheduleDateLabel, scheduleToday, scheduleEntryKind, type ScheduleEntry } from "./eventSchedule";
 import {
   buildSeasonMonths,
   clippedMonthSpan,
   scheduleSeason,
   seasonSummary,
+  seasonEntryDates,
+  seasonPhaseColour,
+  SEASON_PHASE_COLOURS,
   type SeasonEventRow,
   type SeasonMonth,
 } from "./eventScheduleSeason";
 
+export type SchedulePdfPeriod = "season" | "upcoming";
 export type EventSchedulePdfInput = {
+  branch?: "dubai" | "ksa";
   entries: ScheduleEntry[];
   month: string;
   type: string;
+  period?: SchedulePdfPeriod;
   updatedAt: number;
   generatedAt: Date;
 };
@@ -28,6 +34,7 @@ const clean = (value: string) => value.replace(/[–—]/g, "-").replace(/\s+/g,
 /** Retained for callers/tests that use the old colour helper. */
 export function schedulePdfRgb(value: string): RGB {
   if (value === "#fff") return [255, 255, 255];
+  if (/^#[0-9a-f]{6}$/i.test(value)) return [1, 3, 5].map(offset => parseInt(value.slice(offset, offset + 2), 16)) as RGB;
   const match = /^hsl\((\d+) (\d+)% (\d+)%\)$/.exec(value);
   if (!match) throw new Error("Unsupported calendar colour.");
   const h = Number(match[1]) / 360, s = Number(match[2]) / 100, l = Number(match[3]) / 100;
@@ -42,13 +49,22 @@ export function schedulePdfRgb(value: string): RGB {
 export function buildSchedulePdfModel(input: EventSchedulePdfInput) {
   if (!/^\d{4}-\d{2}$/.test(input.month)) throw new Error("Choose a valid calendar season.");
   if (!["all", "local_event", "dry_hire"].includes(input.type)) throw new Error("Choose a valid event type.");
+  const period = input.period ?? "season";
+  if (period !== "season" && period !== "upcoming") throw new Error("Choose a valid PDF period.");
   const season = scheduleSeason(`${input.month}-01`);
-  const entries = filterScheduleEntries(input.entries, input.type, "all", "");
-  const today = scheduleToday(input.generatedAt);
+  const today = scheduleToday(input.generatedAt, input.branch === "ksa" ? "Asia/Riyadh" : "Asia/Dubai");
+  const entries = filterScheduleEntries(input.entries, input.type, "all", "").filter(entry => {
+    const dates = seasonEntryDates(entry);
+    return dates && dates.first <= season.end && dates.last >= season.start
+      && (period === "season" || dates.last >= today);
+  });
   const months = buildSeasonMonths(entries, season.months, today);
   const summary = seasonSummary(entries, season.months, today);
   return {
     season,
+    period,
+    today,
+    periodLabel: period === "upcoming" ? `Coming events from ${scheduleDateLabel(today)}` : "Full season",
     entries,
     months,
     summary,
@@ -67,6 +83,8 @@ type MonthChunk = { month: SeasonMonth; rows: SeasonEventRow[]; offset: number; 
 export async function makeEventSchedulePdf(input: EventSchedulePdfInput, signal: AbortSignal, logoLoader = loadLogo) {
   signal.throwIfAborted();
   const model = buildSchedulePdfModel(input);
+  const hasHire = model.entries.some(entry => scheduleEntryKind(entry) === "dry_hire");
+  const hasLocal = !hasHire || model.entries.some(entry => scheduleEntryKind(entry) !== "dry_hire");
   const [{ jsPDF }, logo] = await Promise.all([import("jspdf"), logoLoader(signal)]);
   signal.throwIfAborted();
   const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
@@ -78,7 +96,8 @@ export async function makeEventSchedulePdf(input: EventSchedulePdfInput, signal:
   catch { throw new Error("Hilights logo could not be read. Refresh and retry the PDF."); }
   const logoScale = Math.min(52 / logoInfo.width, 12 / logoInfo.height);
   const dateText = (date: string) => scheduleDateLabel(date).replace(/\s\d{4}$/, "");
-  const generated = new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Dubai" }).format(input.generatedAt);
+  const branchName = input.branch === "ksa" ? "KSA" : "Dubai";
+  const generated = new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: input.branch === "ksa" ? "Asia/Riyadh" : "Asia/Dubai" }).format(input.generatedAt);
   let pageNumber = 0;
 
   const fit = (value: string, maxWidth: number) => {
@@ -100,21 +119,30 @@ export async function makeEventSchedulePdf(input: EventSchedulePdfInput, signal:
   };
   const footer = () => {
     const y = pageHeight - 10;
-    const legend = (x: number, colour: RGB, label: string) => {
-      pdf.setFillColor(...colour); pdf.roundedRect(x, y - 1.6, 5, 1.8, .8, .8, "F");
-      pdf.setFont("helvetica", "normal"); pdf.setFontSize(5.5); pdf.setTextColor(...MUTED); pdf.text(label, x + 6.5, y);
+    const legend = (x: number, colour: RGB, label: string, rowY = y) => {
+      pdf.setFillColor(...colour); pdf.roundedRect(x, rowY - 1.6, 5, 1.8, .8, .8, "F");
+      pdf.setFont("helvetica", "normal"); pdf.setFontSize(5.5); pdf.setTextColor(...MUTED); pdf.text(label, x + 6.5, rowY);
     };
-    legend(left, SETUP, "Setup"); legend(left + 25, EVENT, "Event"); legend(left + 49, DISMANTLE, "Dismantle");
+    if (hasLocal) {
+      const rowY = hasHire ? y - 5 : y;
+      legend(left, SETUP, hasHire ? "Local setup" : "Setup", rowY);
+      legend(left + 25, EVENT, hasHire ? "Local event" : "Event", rowY);
+      legend(left + 49, DISMANTLE, "Dismantle", rowY);
+    }
+    if (hasHire) {
+      legend(left, schedulePdfRgb(SEASON_PHASE_COLOURS.dry_hire.setup), "Collection");
+      legend(left + 30, schedulePdfRgb(SEASON_PHASE_COLOURS.dry_hire.event), "Dry Hire");
+      legend(left + 56, schedulePdfRgb(SEASON_PHASE_COLOURS.dry_hire.dismantling), "Return");
+    }
     pdf.setFillColor(24, 139, 92); pdf.circle(left + 79, y - .8, 1.5, "F");
     pdf.setTextColor(...MUTED); pdf.setFontSize(5.5); pdf.text("Completed", left + 82, y);
     pdf.text(`Issued ${generated} · Page ${pageNumber}`, right, y, { align: "right" });
   };
   const newPage = (title = "Events Schedule", subtitle = `Season ${model.season.label}`) => {
     if (pageNumber) pdf.addPage();
-    header(title, subtitle);
+    header(title, `${subtitle} · ${branchName}`);
   };
 
-  const phaseColour = (phase: string): RGB => phase === "setup" ? SETUP : phase === "dismantling" ? DISMANTLE : EVENT;
   const drawMonth = (chunk: MonthChunk, y: number) => {
     const rowH = 6.5, headH = 8, titleH = 11;
     const height = titleH + headH + chunk.rows.length * rowH + 2;
@@ -147,11 +175,11 @@ export async function makeEventSchedulePdf(input: EventSchedulePdfInput, signal:
       pdf.setDrawColor(...LINE); pdf.line(left, rowY, right, rowY);
       pdf.setFont("helvetica", "bold"); pdf.setFontSize(5.5); pdf.setTextColor(...INK); pdf.text(fit(row.entry.title, metaW - 12), left + 10, rowY + 2.8);
       pdf.setFont("helvetica", "normal"); pdf.setFontSize(4.1); pdf.setTextColor(...MUTED);
-      const meta = [row.entry.client_company, row.entry.venue].filter(Boolean).join(" · "); pdf.text(fit(meta, metaW - 12), left + 10, rowY + 5.2);
+      const meta = [scheduleEntryKind(row.entry) === "dry_hire" ? "Dry Hire" : "Local Event", row.entry.client_company, row.entry.venue].filter(Boolean).join(" · "); pdf.text(fit(meta, metaW - 12), left + 10, rowY + 5.2);
       pdf.setFont("helvetica", "bold"); pdf.setFontSize(4.3); pdf.setTextColor(...(row.completed ? [24, 139, 92] : MUTED) as RGB); pdf.text(row.completed ? "OK" : String(chunk.offset + index + 1), left + 4, rowY + 3.8);
       for (const span of row.spans) {
         const clipped = clippedMonthSpan(span, chunk.month), x = trackX + (clipped.startDay - 1) * dayW + .15, w = (clipped.endDay - clipped.startDay + 1) * dayW - .3;
-        pdf.setFillColor(...phaseColour(span.phase)); pdf.roundedRect(x, rowY + 2, Math.max(.7, w), 2.4, .7, .7, "F");
+        pdf.setFillColor(...schedulePdfRgb(seasonPhaseColour(row.entry, span.phase))); pdf.roundedRect(x, rowY + 2, Math.max(.7, w), 2.4, .7, .7, "F");
       }
       const label = `${dateText(row.firstDate)}${row.lastDate !== row.firstDate ? `-${dateText(row.lastDate)}` : ""}`;
       pdf.setFont("helvetica", "normal"); pdf.setFontSize(3.7); pdf.setTextColor(...MUTED); pdf.text(label, right - 1.2, rowY + 5.4, { align: "right" });
@@ -166,16 +194,25 @@ export async function makeEventSchedulePdf(input: EventSchedulePdfInput, signal:
     return result;
   });
   let y = 35;
-  newPage("Events Schedule", `Season ${model.season.label} · ${model.scopeLabel}`);
+  const scheduleTitle = model.period === "upcoming" ? "Coming Events" : "Events Schedule";
+  const scopeSubtitle = `Season ${model.season.label} · ${model.periodLabel} · ${model.scopeLabel}`;
+  newPage(scheduleTitle, scopeSubtitle);
+  if (!chunks.length) {
+    pdf.setFont("helvetica", "normal");pdf.setFontSize(9);pdf.setTextColor(...MUTED);
+    pdf.text(model.period === "upcoming" ? "No upcoming or ongoing events in this season." : "No events in this season.", left, 40);
+  }
   for (const chunk of chunks) {
     const estimated = 21 + chunk.rows.length * 6.5;
-    if (y + estimated > pageHeight - 20) { footer(); newPage("Events Schedule", `Season ${model.season.label} · ${model.scopeLabel}`); y = 35; }
+    if (y + estimated > pageHeight - 20) { footer(); newPage(scheduleTitle, scopeSubtitle); y = 35; }
     y += drawMonth(chunk, y) + 5;
   }
   footer();
 
   const drawCards = (top: number) => {
-    const values = [[model.summary.total, "Orders this season"], [model.summary.completed, "Completed"], [model.summary.upcoming, "Still to come"], [model.summary.eventDays, "Event days on site"]] as const;
+    const ongoing = model.summary.rows.filter(row => row.first <= model.today && row.last >= model.today).length;
+    const values = model.period === "upcoming"
+      ? [[model.summary.total, "Upcoming & ongoing"], [ongoing, "Ongoing"], [model.summary.total - ongoing, "Starting later"], [model.summary.eventDays, "Event days on site"]] as const
+      : [[model.summary.total, "Orders this season"], [model.summary.completed, "Completed"], [model.summary.upcoming, "Still to come"], [model.summary.eventDays, "Event days on site"]] as const;
     const gap = 3, cardW = (width - gap * 3) / 4;
     values.forEach(([value, label], index) => {
       const x = left + index * (cardW + gap), dark = index === 0;
@@ -195,7 +232,8 @@ export async function makeEventSchedulePdf(input: EventSchedulePdfInput, signal:
     return height;
   };
 
-  newPage("Season Summary", `Season ${model.season.label} · as of ${generated}`); drawCards(35);
+  const summaryTitle = model.period === "upcoming" ? "Coming Events Summary" : "Season Summary";
+  newPage(summaryTitle, `${scopeSubtitle} · as of ${generated}`); drawCards(35);
   const panelY = 60, panelH = 74, panelW = (width - 4) / 2;
   pdf.setDrawColor(...LINE); pdf.roundedRect(left, panelY, panelW, panelH, 2.5, 2.5, "S"); pdf.roundedRect(left + panelW + 4, panelY, panelW, panelH, 2.5, 2.5, "S");
   pdf.setFont("helvetica", "bold"); pdf.setFontSize(7); pdf.setTextColor(...INK); pdf.text("Events by month", left + 4, panelY + 7); pdf.text("Top clients", left + panelW + 8, panelY + 7);
@@ -215,8 +253,8 @@ export async function makeEventSchedulePdf(input: EventSchedulePdfInput, signal:
   const comingHeight = drawTable("Coming next", upcomingRows, 140, 6);
   const completedRows = model.summary.rows.filter(row => row.completed).map(row => [row.entry.title, row.entry.client_company || "", row.entry.venue || "", `${dateText(row.first)}-${dateText(row.last)}`] as [string, string, string, string]);
   drawTable(`Completed events (${completedRows.length})`, completedRows, 145 + comingHeight, 12); footer();
-  for (let offset = 12; offset < completedRows.length; offset += 28) { newPage("Season Summary", `Season ${model.season.label} · completed events, continued`); drawTable("Completed events, continued", completedRows.slice(offset, offset + 28), 36, 28); footer(); }
+  for (let offset = 12; offset < completedRows.length; offset += 28) { newPage(summaryTitle, `${scopeSubtitle} · completed events, continued`); drawTable("Completed events, continued", completedRows.slice(offset, offset + 28), 36, 28); footer(); }
 
-  pdf.setProperties({ title: `Hilights Events Schedule ${model.season.label}`, subject: `${model.scopeLabel} · Dubai`, author: "Hilights Group", creator: "Hilights EMS" });
-  return { pdf, fileName: `Hilights Events Schedule ${model.season.startYear}-${model.season.startYear + 1}${input.type !== "all" ? ` - ${model.scopeLabel}` : ""}.pdf`, summarized: false };
+  pdf.setProperties({ title: `Hilights ${scheduleTitle} ${model.season.label}`, subject: `${model.periodLabel} · ${model.scopeLabel} · ${branchName}`, author: "Hilights Group", creator: "Hilights EMS" });
+  return { pdf, fileName: `Hilights Events Schedule ${model.season.startYear}-${model.season.startYear + 1}${model.period === "upcoming" ? " - Coming Events" : ""}${input.branch === "ksa" ? " - KSA" : ""}${input.type !== "all" ? ` - ${model.scopeLabel}` : ""}.pdf`, summarized: false };
 }

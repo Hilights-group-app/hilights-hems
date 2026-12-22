@@ -2,6 +2,7 @@ import type { EquipmentListItem } from "./equipmentLists";
 import { listReturnQuantities } from "./listReturnQuantities";
 
 export type ActiveEquipmentGroup = {
+  flatCable?: boolean;
   key: string;
   displayName: string;
   blockName: string | null;
@@ -15,6 +16,7 @@ export function isCustomActiveItem(item: EquipmentListItem) {
 }
 
 export function activeGroupKind(group: ActiveEquipmentGroup) {
+  if (group.flatCable) return "quantity";
   if (group.items.every(item => item.inventory_record_type === "unit")) return "serial";
   if (group.items.every(isCustomActiveItem)) return "custom";
   if (group.items.every(item => item.inventory_record_type === "matrix_row" &&

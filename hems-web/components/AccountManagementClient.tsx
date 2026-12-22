@@ -6,7 +6,8 @@ import SettingsFrame from "@/components/SettingsFrame";
 import styles from "@/components/SettingsStyles.module.css";
 import { useEffect, useRef, useState } from "react";
 
-type UserRole = "admin" | "warehouse_manager" | "viewer" | "head" | "project_manager";
+import { roleRequiresBranch, userRoleLabel, type UserRole, type UserBranch } from "@/lib/userRoles";
+import { workspaceBranch } from "@/lib/branchScope";
 type Department = "" | "lighting" | "video" | "rigging";
 
 type ManagedUser = {
@@ -14,6 +15,7 @@ type ManagedUser = {
   full_name: string;
   email: string;
   role: UserRole;
+  branch_id: UserBranch;
   department: Department | "";
   avatar_url?: string | null;
   created_at: string;
@@ -38,19 +40,6 @@ function initials(name: string) {
   return (parts[0][0] + parts[1][0]).toUpperCase();
 }
 
-function roleLabel(role: UserRole, department?: Department | "") {
-  if (role === "admin") return "Admin";
-  if (role === "warehouse_manager") return "Warehouse Manager";
-  if (role === "viewer") return "Viewer";
-  if (role === "project_manager") return "Project Manager";
-  if (role === "head") {
-    if (department === "lighting") return "Head of Lighting";
-    if (department === "video") return "Head of Video";
-    if (department === "rigging") return "Head of Rigging";
-    return "Head";
-  }
-  return role;
-}
 
 export default function AccountManagementClient() {
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
@@ -59,6 +48,7 @@ export default function AccountManagementClient() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<UserRole>("viewer");
+  const [branch, setBranch] = useState<"dubai" | "ksa">(workspaceBranch);
   const [department, setDepartment] = useState<Department>("");
   const [avatarUrl, setAvatarUrl] = useState("");
 
@@ -151,6 +141,7 @@ export default function AccountManagementClient() {
           email,
           password,
           role,
+          branch_id: branch,
           department: role === "head" ? department : "",
           avatar_url: avatarUrl,
         }),
@@ -193,6 +184,7 @@ export default function AccountManagementClient() {
           id: user.id,
           full_name: user.full_name,
           role: user.role,
+          branch_id: user.branch_id,
           department: user.role === "head" ? user.department : "",
           avatar_url: user.avatar_url || "",
         }),
@@ -246,7 +238,7 @@ export default function AccountManagementClient() {
 
   return (
     <SettingsFrame title="Account Management"
-      description="Manage user roles, departments and profile photos."
+      description="Manage users, branch roles, departments and profile photos."
       status={loadingUsers ? "Loading accounts…" : `${users.length} accounts`}>
       <div className={styles.panel}>
         <h2 className="text-sm font-bold text-gray-900 mb-4">Create User</h2>
@@ -336,7 +328,7 @@ export default function AccountManagementClient() {
             />
           </div>
 
-          <div className={`${styles.fullRow} grid grid-cols-1 sm:grid-cols-2 gap-3`}>
+          <div className={`${styles.fullRow} grid grid-cols-1 sm:grid-cols-3 gap-3`}>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 Role
@@ -355,7 +347,19 @@ export default function AccountManagementClient() {
                 <option value="viewer">Viewer</option>
                 <option value="project_manager">Project Manager</option>
                 <option value="head">Head</option>
+                <option value="technical_director">Technical Director</option>
               </select>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Branch</label>
+              <select aria-label="Branch for new user" value={branch}
+                onChange={event => setBranch(event.target.value as "dubai" | "ksa")}
+                className="w-full rounded-xl border border-gray-200 bg-white px-3 py-2 disabled:bg-gray-50">
+                
+                <option value="dubai">UAE (Dubai)</option><option value="ksa">KSA</option>
+              </select>
+              <p className="mt-1 text-[10px] text-gray-500">{roleRequiresBranch(role) ? "Viewer in the other branch." : "Same role in both branches."}</p>
             </div>
 
             <div>
@@ -447,7 +451,7 @@ export default function AccountManagementClient() {
                       {user.full_name || "Unnamed User"}
                     </div>
                     <div className="text-xs text-gray-500">
-                      {roleLabel(user.role, user.department)}
+                      {userRoleLabel(user.role, user.department)}
                     </div>
                     <div className="text-[10px] text-gray-400 mt-0.5">
                       Click photo to change, then Save.
@@ -490,6 +494,7 @@ export default function AccountManagementClient() {
                         const nextRole = e.target.value as UserRole;
                         updateLocalUser(user.id, {
                           role: nextRole,
+                          branch_id: user.branch_id || workspaceBranch(),
                           department: nextRole === "head" ? user.department : "",
                         });
                       }}
@@ -500,7 +505,19 @@ export default function AccountManagementClient() {
                       <option value="viewer">Viewer</option>
                       <option value="project_manager">Project Manager</option>
                       <option value="head">Head</option>
+                <option value="technical_director">Technical Director</option>
                     </select>
+                  </div>
+
+                  <div className="min-w-0">
+                    <label className="mb-1 block text-xs text-gray-500">Branch</label>
+                    <select aria-label={`Branch for ${user.full_name}`} value={user.branch_id || ""}
+                      onChange={event => updateLocalUser(user.id, { branch_id: event.target.value as UserBranch })}
+                      className="w-full rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm disabled:bg-gray-50">
+                      <option value="">Choose a branch</option>
+                      <option value="dubai">UAE (Dubai)</option><option value="ksa">KSA</option>
+                    </select>
+                    <p className="mt-1 text-[10px] text-gray-500">{roleRequiresBranch(user.role) ? "Viewer in the other branch." : "Same role in both branches."}</p>
                   </div>
 
                   <div className="min-w-0">

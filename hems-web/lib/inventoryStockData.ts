@@ -6,7 +6,7 @@ export type StockPhoto = { recordType: "item" | "matrix_model" | "matrix_row"; r
 export type StockRow = { key: string; block: string; name: string; description: string; detail: string;
   counts: StockCounts | null; unit: "pcs" | "SQM" | "cab"; child?: boolean; photo?: StockPhoto };
 export type InventoryStockDocument = { title: string; category: string; date: string; generatedAt: string;
-  fileName: string; rows: StockRow[]; notes: string[]; chainHoist: boolean };
+  fileName: string; rows: StockRow[]; notes: string[]; chainHoist: boolean; branch?: "dubai" | "ksa" };
 const str = (value: unknown) => typeof value === "string" ? value.trim() : "";
 const num = (value: unknown) => Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0;
 const zero = (): StockCounts => ({ total: 0, available: 0, reserved: 0, out: 0, ksa: 0, repair: 0, expired: 0 });
@@ -14,12 +14,13 @@ const compare = (a: string, b: string) => a.localeCompare(b, undefined, { numeri
 const fixtures = ["Moving Head profile", "Moving Head Spot", "Moving Head Beam", "Moving Head Wash", "Lamp Profile & Fresnel", "LED Washer & Pars", "LED Pixel line", "Followspot"];
 const uuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 
-export function stockDates(now = new Date()) {
+export function stockDates(now = new Date(), branch: "dubai" | "ksa" = "dubai") {
   if (!Number.isFinite(now.getTime())) throw new Error("Invalid stock date.");
+  const timeZone = branch === "ksa" ? "Asia/Riyadh" : "Asia/Dubai";
   return {
-    date: new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Dubai", day: "2-digit", month: "short", year: "numeric" }).format(now),
-    timestamp: new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Dubai", day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(now) + " Dubai",
-    day: new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dubai", year: "numeric", month: "2-digit", day: "2-digit" }).format(now),
+    date: new Intl.DateTimeFormat("en-GB", { timeZone, day: "2-digit", month: "short", year: "numeric" }).format(now),
+    timestamp: new Intl.DateTimeFormat("en-GB", { timeZone, day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(now) + (branch === "ksa" ? " KSA" : " Dubai"),
+    day: new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now),
   };
 }
 export function stockFileName(title: string, date: string) {
@@ -33,11 +34,11 @@ export function stockCabinetArea(value: unknown) {
   return metres(Number(match[1]), match[2] || match[4] || "") * metres(Number(match[3]), match[4] || match[2] || "");
 }
 type StockInput = { title: string; category: string; type: string; items: StockRecord[]; units: StockRecord[];
-  models: StockRecord[]; matrixRows: StockRecord[]; reservations: StockRecord[]; order?: StockRecord | null; now?: Date };
+  models: StockRecord[]; matrixRows: StockRecord[]; reservations: StockRecord[]; order?: StockRecord | null; now?: Date; branch?: "dubai" | "ksa" };
 
 /** Pure display snapshot; no item/status/quantity writes. */
 export function buildInventoryStock(input: StockInput): InventoryStockDocument {
-  const dates = stockDates(input.now), chain = input.type === "chain_hoist_units";
+  const dates = stockDates(input.now, input.branch), chain = input.type === "chain_hoist_units";
   const records = new Map<string, number>(), parents = new Map<string, number>();
   for (const row of input.reservations) {
     const key = `${row.record_type}:${row.record_id}`, parent = `${row.record_type}:${row.parent_id}`;
@@ -117,11 +118,11 @@ export function buildInventoryStock(input: StockInput): InventoryStockDocument {
     if (chain && rows.some(row=>num(row.counts?.expired)>0)) notes.push("Expired is a certificate flag and can overlap Out/KSA. Failed hoists are not counted as expired.");
   }
   return { title: input.title, category: input.category, date: dates.date, generatedAt: dates.timestamp,
-    fileName: stockFileName(input.title, dates.date), rows, notes, chainHoist: chain };
+    fileName: stockFileName(input.branch === "ksa" ? input.title + " KSA" : input.title, dates.date), rows, notes, chainHoist: chain, branch: input.branch ?? "dubai" };
 }
 
 /** Fresh, paginated reads only when Download PDF is pressed. No subscriptions. */
-export async function readInventoryStock(client: SupabaseClient, subcategoryId: string, signal: AbortSignal, now = new Date(), expectedPath = "") {
+export async function readInventoryStock(client: SupabaseClient, subcategoryId: string, signal: AbortSignal, now = new Date(), expectedPath = "", branch: "dubai" | "ksa" = "dubai") {
   if (!uuid(subcategoryId)) throw new Error("Open a subcategory before exporting stock.");
   const meta = await client.from("subcategories").select("id,name,type,category_id,slug").eq("id", subcategoryId).abortSignal(signal).maybeSingle();
   if (meta.error || !meta.data) throw new Error("This subcategory is unavailable or could not be loaded.");
@@ -167,5 +168,5 @@ export async function readInventoryStock(client: SupabaseClient, subcategoryId: 
     order = result.data as StockRecord | null;
   }
   return buildInventoryStock({ title: str(sub.name), category: str(category.name), type: str(sub.slug) === "lighting-fixtures" && str(category.slug) === "lighting" ? "lighting" : type,
-    items, units, models, matrixRows, reservations: reservations.data as StockRecord[], order, now });
+    items, units, models, matrixRows, reservations: reservations.data as StockRecord[], order, now, branch });
 }

@@ -1,5 +1,9 @@
-import KsaInventoryClient from "@/components/KsaInventoryClient";
+"use client";
+import { useEffect } from "react";
+import { switchWorkspaceBranch } from "@/lib/inventoryBranch";
+import InventoryRouteLoading from "@/components/InventoryRouteLoading";
 
 export default function KsaInventoryPage() {
-  return <KsaInventoryClient />;
+  useEffect(() => { switchWorkspaceBranch("ksa", "/inventory"); }, []);
+  return <InventoryRouteLoading />;
 }

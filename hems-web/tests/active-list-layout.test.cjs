@@ -21,6 +21,12 @@ test('Cat 6 lengths remain separate: 25m is 10 / 7 / 3 and 50m is 5 / 0 / 5',()=
  assert.equal(activeGroupKind(group(lengths)),'lengths');
  assert.deepEqual(lengths.map(item=>{const q=activeRowCounts([item]);return[q.sent,q.received,q.outside];}),[[10,7,3],[5,0,5]]);
 });
+
+test('flat cable groups show the full name and quantities in one row, without a parent heading',()=>{
+ const item=line({inventory_record_type:'matrix_row',parent_record_id:'dmx',metadata:{matrix_source:'generic',item_type:'cable',row_label:'5m'}});
+ assert.equal(activeGroupKind({...group([item]),flatCable:true}),'quantity');
+ assert.deepEqual([activeRowCounts([item]).sent,activeRowCounts([item]).received,activeRowCounts([item]).outside],[9,1,8]);
+});
 test('separate deliveries of the same inventory record aggregate without hiding returned quantities',()=>{
  const q=activeRowCounts([line(),line({id:'delivery2',approved_quantity:2,requested_quantity:2,returned_ok_quantity:0})]);
  assert.deepEqual([q.sent,q.received,q.outside],[11,1,10]);
@@ -71,14 +77,16 @@ test('new layout is gated to active/partial Local Event / Dry Hire; other workfl
  assert.match(src,/if \(item.inventory_record_type === "unit"\) void receiveReturn\(item, 1\)/);
  assert.match(src,/else openQuantityReturn\(item\)/);assert.match(src,/onCorrect=\{setCorrectionItem\}/);
 });
-test('receive RPC is unchanged; legacy renderer changes only its shared filter input',()=>{
+test('receive RPC is unchanged; legacy renderer changes only filter input and flat cable presentation',()=>{
  const src=read('components/EquipmentListDetailsClient.tsx');
  const sha=string=>crypto.createHash('sha256').update(string).digest('hex');
  let start=src.indexOf('  async function receiveReturn('),end=src.indexOf('\n  async function receiveMaintenanceItem(',start);
  assert.equal(sha(src.slice(start,end)),'b5ad41f9683079f1eababca90fd3039a132528c304f988cd1cd66f5030679294');
  start=src.indexOf('          <div className="divide-y divide-gray-100 border-t border-gray-100">');end=src.indexOf('\n        {canSubmitDraft ?',start);
  // Draft/Pending pass through sortedGroups unchanged; Active uses visibleGroups.
- assert.equal(sha(src.slice(start,end).replace(/\bvisibleGroups\b/g,'sortedGroups')),'eabbaa107608c6c5973e7b4d9b14ac11f73e2b775902ec29f3da13fca1851c91');
+ const legacy=src.slice(start,end).replace(/\bvisibleGroups\b/g,'sortedGroups')
+   .replace('!group.flatCable && isGenericMatrixRow', 'isGenericMatrixRow');
+ assert.equal(sha(legacy),'eabbaa107608c6c5973e7b4d9b14ac11f73e2b775902ec29f3da13fca1851c91');
 });
 test('actual new parent callback preserves single-unit confirmation, quantity dialog and offline guard',()=>{
  const src=read('components/EquipmentListDetailsClient.tsx');

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { AuthChangeEvent } from "@supabase/supabase-js";
 import { usePathname, useRouter } from "next/navigation";
 import { createClient, readBrowserSession } from "@/lib/supabase/client";
-import { clearAuthStore, setUserId, setUserRole, setUserName, setUserDepartment } from "@/lib/authStore";
+import { clearAuthStore, setUserId, setUserRole, setUserName, setUserDepartment, setUserBranch } from "@/lib/authStore";
 import { isOffline } from "@/lib/offline";
 import { CATALOG_CHANGED_EVENT, readCatalog } from "@/lib/catalogStore";
 import { ACTIVE_EQUIPMENT_LIST_KEY } from "@/lib/equipmentLists";
@@ -80,6 +80,7 @@ export default function AppStartup({ children }: { children: ReactNode }) {
           const profile = profileResult.data;
           if (!profileResult.error && profile) {
             setUserRole(profile.role || "viewer");
+            setUserBranch(profile.branch_id);
             setUserDepartment(profile.department || "");
             setUserName(profile.full_name || "");
           }

@@ -66,7 +66,7 @@ export async function makeInventoryStockPdf(stock: InventoryStockDocument, signa
   if(logo){const scale=Math.min(44/logo.width,12/logo.height);pdf.addImage(logo.dataUrl,"JPEG",14,9,logo.width*scale,logo.height*scale);}
   else{pdf.setFont("helvetica","bold");pdf.setFontSize(13);pdf.text("HILIGHTS GROUP",14,17);}
   pdf.setFont("helvetica","bold");pdf.setFontSize(11);pdf.setTextColor(25,25,25);pdf.text(stock.date,196,14,{align:"right"});
-  pdf.setFont("helvetica","normal");pdf.setFontSize(8);pdf.setTextColor(105,105,105);pdf.text("STOCK",196,20,{align:"right"});
+  pdf.setFont("helvetica","normal");pdf.setFontSize(8);pdf.setTextColor(105,105,105);pdf.text("STOCK · " + (stock.branch === "ksa" ? "KSA" : "Dubai"),196,20,{align:"right"});
   pdf.setDrawColor(220,220,220);pdf.line(14,26,196,26);
   pdf.setFont("helvetica","bold");pdf.setFontSize(17);pdf.setTextColor(20,20,20);
   const title=pdf.splitTextToSize(stock.title+" Stock",182);pdf.text(title,14,36);

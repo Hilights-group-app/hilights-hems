@@ -1,7 +1,10 @@
 "use client";
+import { effectiveUserRole, userRoleLabel } from "@/lib/userRoles";
+import InventoryBranchSwitcher from "@/components/InventoryBranchSwitcher";
+import { useInventoryBranch } from "@/lib/inventoryBranch";
+import { inventorySearchQuantities, searchQuantityLabel, type SearchQuantity } from "@/lib/inventorySearchQuantity";
 import { INVENTORY_SERIALIZATION_EVENT } from "@/lib/itemSerialization";
 import { offlineStore } from "@/lib/offline";
-import { OfflineStatus } from "@/components/OfflineWorkspace";
 
 import { getAppLayout } from "@/lib/appLayout";
 import { useAppLayout } from "@/lib/useAppLayout";
@@ -32,6 +35,7 @@ import {
   canManageEquipmentLists,
   logout,
   setUserDepartment,
+  setUserBranch,
   setUserId,
   setUserName,
   setUserRole,
@@ -131,6 +135,7 @@ type SearchResult = {
   subtitle: string;
   href: string;
   score: number;
+  quantity?: SearchQuantity;
   addTarget?: {
     item: Pick<ItemRow, "id" | "name" | "photo_url" | "fixture_type">;
     category: string;
@@ -165,6 +170,7 @@ export default function TopBar() {
   const notificationReadVersion = useRef(0);
   const notificationLoadedAt = useRef(0);
   const pathname = usePathname();
+  const inventoryBranch = useInventoryBranch();
   const router = useRouter();
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const notifRef = useRef<HTMLDivElement | null>(null);
@@ -197,12 +203,14 @@ export default function TopBar() {
 
   const [profile, setProfile] = useState<{
     role?: string;
+    branch_id?: string | null;
     department?: string;
     avatar_url?: string | null;
   }>(() => {
     if (typeof window === "undefined") return {};
     return {
       role: localStorage.getItem("hems:profile:role") || "",
+      branch_id: localStorage.getItem("hems:user_branch"),
       department: localStorage.getItem("hems:profile:department") || "",
       avatar_url: localStorage.getItem("hems:profile:avatar_url") || "",
     };
@@ -238,7 +246,7 @@ export default function TopBar() {
     setNotifOpen(false);
     setSearchQuery("");
     setSearchFocused(false);
-  }, [pathname]);
+  }, [pathname, inventoryBranch]);
 
   useEffect(() => {
     const closeDesktopDrawer = () => {
@@ -299,6 +307,7 @@ export default function TopBar() {
 
   useEffect(() => {
     function invalidateSearchCatalog() {
+      searchRevision.current++;
       setSearchIndex(null);
       searchLoadRef.current = null;
     }
@@ -354,6 +363,7 @@ export default function TopBar() {
       const { data, error } = await (supabase as any)
         .from(table)
         .select(columns)
+        .order("id", { ascending: true })
         .range(from, from + pageSize - 1);
 
       if (error) throw error;
@@ -368,10 +378,9 @@ export default function TopBar() {
     return rows;
   }
 
-  async function loadSearchIndex() {
-    if (searchIndex || searchLoadRef.current) {
-      return searchLoadRef.current ?? Promise.resolve();
-    }
+  async function loadSearchIndex(refresh = false) {
+    if (searchLoadRef.current) return searchLoadRef.current;
+    if (searchIndex && !refresh) return;
 
     setSearchLoading(true);
     setSearchError("");
@@ -405,8 +414,10 @@ export default function TopBar() {
           matrixRows: matrixRows as MatrixRow[],
         });
       } catch (error: any) {
-        console.error("inventory search error:", error);
-        setSearchError(error?.message || "Failed to load inventory search.");
+        if (revision === searchRevision.current) {
+          console.error("inventory search error:", error);
+          setSearchError(error?.message || "Failed to load inventory search.");
+        }
       } finally {
         if (revision === searchRevision.current) { setSearchLoading(false); searchLoadRef.current = null; }
       }
@@ -421,6 +432,7 @@ export default function TopBar() {
     if (query.length < 2 || !searchIndex) return [];
 
     const results: SearchResult[] = [];
+    const quantities = inventorySearchQuantities(searchIndex);
     const categoriesById = new Map(
       searchIndex.categories.map((category) => [category.id, category])
     );
@@ -613,7 +625,7 @@ export default function TopBar() {
             photoUrl: null,
             itemType: model.item_type || null,
             rowLabel: rowLabel || null,
-            total: Number(row.total_qty ?? row.qty ?? 0),
+            total: quantities.get(`matrix-row-${row.id}`)?.total ?? 0,
             inUse: Number(row.in_use_qty || 0),
             maintenance: Number(row.maintenance_qty || 0),
             inKsa: Number(row.in_ksa_qty || 0),
@@ -626,7 +638,8 @@ export default function TopBar() {
 
     return results
       .sort((a, b) => a.score - b.score || a.title.localeCompare(b.title))
-      .slice(0, 10);
+      .slice(0, 10)
+      .map(result => ({ ...result, quantity: quantities.get(result.key) }));
   }, [searchIndex, searchQuery]);
 
   useEffect(() => {
@@ -649,6 +662,7 @@ export default function TopBar() {
 
       setProfile({
         role: data.role ?? "",
+        branch_id: data.branch_id,
         department: data.department ?? "",
         avatar_url: avatar,
       });
@@ -657,6 +671,7 @@ export default function TopBar() {
       localStorage.setItem("hems:profile:department", data.department ?? "");
       setUserId(userId);
       setUserRole(data.role ?? "viewer");
+      setUserBranch(data.branch_id);
       setUserDepartment(data.department ?? "");
 
       if (avatar && !avatar.startsWith("data:image")) {
@@ -805,18 +820,7 @@ if (!notifCache) {
   }, [userName]);
 
   function roleLabel() {
-    if (!profile.role) return "";
-    if (profile.role === "admin") return "Admin";
-    if (profile.role === "warehouse_manager") return "Warehouse Manager";
-    if (profile.role === "viewer") return "Viewer";
-    if (profile.role === "project_manager") return "Project Manager";
-    if (profile.role === "head") {
-      if (profile.department === "lighting") return "Head of Lighting";
-      if (profile.department === "video") return "Head of Video";
-      if (profile.department === "rigging") return "Head of Rigging";
-      return "Head";
-    }
-    return profile.role;
+    return userRoleLabel(effectiveUserRole(profile.role, profile.branch_id, inventoryBranch || "dubai"), profile.department);
   }
 
   function openNotification(n: NotificationRow) {
@@ -885,8 +889,9 @@ if (!notifCache) {
                   setSearchFocused(true);
                   setOpen(false);
                   setNotifOpen(false);
+                  if (searchIndex) void loadSearchIndex(true);
                 }}
-                placeholder="Search inventory..."
+                placeholder={`Search ${inventoryBranch === "ksa" ? "KSA" : "Dubai"} inventory...`}
                 autoComplete="off"
                 className="h-8 w-full rounded-full border border-gray-200 bg-gray-50 pl-8 pr-8 text-[11px] text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-gray-400 focus:bg-white focus:ring-2 focus:ring-gray-100 hems-wide:text-xs"
                 aria-label="Search inventory"
@@ -927,7 +932,7 @@ if (!notifCache) {
                       <div className="text-xs text-red-600">{searchError}</div>
                       <button
                         type="button"
-                        onClick={() => void loadSearchIndex()}
+                        onClick={() => void loadSearchIndex(true)}
                         className="mt-2 text-xs font-semibold text-gray-900 underline"
                       >
                         Try again
@@ -949,8 +954,12 @@ if (!notifCache) {
                             }}
                             className="min-w-0 flex-1 px-3 py-2.5"
                           >
-                            <div className="truncate text-xs font-semibold text-gray-900">
-                              {result.title}
+                            <div className="flex items-center gap-2">
+                              <span className="min-w-0 flex-1 truncate text-xs font-semibold text-gray-900">{result.title}</span>
+                              {result.quantity ? <span data-hems-search-quantity title="Total quantity in the selected branch"
+                                className="shrink-0 rounded-md bg-gray-100 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-gray-700">
+                                {searchQuantityLabel(result.quantity)}
+                              </span> : null}
                             </div>
                             <div className="mt-0.5 truncate text-[10px] text-gray-500 hems-wide:text-[11px]">
                               {result.subtitle}
@@ -997,8 +1006,6 @@ if (!notifCache) {
           )}
 
           <div className="relative ml-auto flex shrink-0 items-center gap-2">
-            <OfflineStatus />
-
             {loggedIn ? (
               <div className="flex items-center gap-2 px-1 py-0.5">
                 {pathname !== "/login" ? (
@@ -1110,7 +1117,7 @@ if (!notifCache) {
                       ) : null}
                     </div>
 
-                    <div className="h-5 w-px bg-gray-200" />
+                    <InventoryBranchSwitcher />
                   </>
                 ) : null}
 

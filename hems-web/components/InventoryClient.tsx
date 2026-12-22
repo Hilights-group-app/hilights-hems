@@ -1,6 +1,7 @@
 "use client";
 
 import InventoryRouteLoading from "@/components/InventoryRouteLoading";
+import { useInventoryBranch } from "@/lib/inventoryBranch";
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -33,6 +34,7 @@ function InventorySkeleton() {
 }
 
 export default function InventoryClient() {
+  const branch = useInventoryBranch();
   const [mounted, setMounted] = useState(false);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
@@ -88,6 +90,7 @@ export default function InventoryClient() {
   return (
     <div className="min-h-screen bg-gray-50 p-3">
       <div className="mx-auto w-full space-y-3">
+        <h1 className="px-1 text-base font-bold text-gray-900">Inventory · {branch === "ksa" ? "KSA" : "Dubai"}</h1>
         {categories.map((cat) => (
           <div
             key={cat.id}
@@ -128,9 +131,6 @@ export default function InventoryClient() {
             </div>
           </div>
         ))}
-        <Link href="/inventory/ksa" className="flex min-h-12 items-center justify-between rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-bold text-blue-900">
-          Equipment in KSA <span className="text-[11px] font-medium">Open List →</span>
-        </Link>
       </div>
     </div>
   );

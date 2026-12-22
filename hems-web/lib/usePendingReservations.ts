@@ -1,4 +1,5 @@
 "use client";
+import { workspaceBranch } from "@/lib/branchScope";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type { AuthChangeEvent, Session } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/client";
@@ -66,7 +67,7 @@ function install(){
   });
   const midnight=()=>{
     clearTimeout(midnightTimer);
-    const offset=4*60*60*1000,day=24*60*60*1000;
+    const offset=(workspaceBranch()==="ksa"?3:4)*60*60*1000,day=24*60*60*1000;
     const until=day-((Date.now()+offset)%day)+100;
     midnightTimer=setTimeout(()=>{invalidatePendingReservations();midnight();},until);
   };

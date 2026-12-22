@@ -7,6 +7,7 @@ import AppStartup from "@/components/AppStartup";
 import TopBar from "@/components/TopBar";
 import MobileDraftDock from "@/components/MobileDraftDock";
 import AppShellClient from "@/components/AppShellClient";
+import BranchWorkspace from "@/components/BranchWorkspace";
 
 export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover" };
 
@@ -58,9 +59,11 @@ export default function RootLayout({
         <OfflineWorkspace />
         <div data-hems-online-app className="contents">
         <ActionNotificationsProvider>
+        <BranchWorkspace>
         <TopBar />
         <AppShellClient>{children}</AppShellClient>
         <MobileDraftDock />
+        </BranchWorkspace>
         </ActionNotificationsProvider>
         </div>
         </AppStartup>

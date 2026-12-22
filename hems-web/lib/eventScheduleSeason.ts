@@ -8,6 +8,16 @@ import {
 } from "./eventSchedule";
 
 export type SeasonPhase = "setup" | "event" | "dismantling";
+export const SEASON_PHASE_COLOURS = {
+  local_event: { setup: "#efadb5", event: "#34b878", dismantling: "#9b9da2" },
+  dry_hire: { setup: "#93c5fd", event: "#2563eb", dismantling: "#1e3a8a" },
+} as const;
+
+/** Use the same type/phase palette in the calendar and its PDF. */
+export function seasonPhaseColour(entry: ScheduleEntry, phase: SeasonPhase) {
+  const kind = scheduleEntryKind(entry) === "dry_hire" ? "dry_hire" : "local_event";
+  return SEASON_PHASE_COLOURS[kind][phase];
+}
 export type SeasonSpan = {
   phase: SeasonPhase;
   start: string;

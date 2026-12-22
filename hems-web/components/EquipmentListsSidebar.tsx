@@ -1,4 +1,6 @@
 "use client";
+import { listCableDisplayName } from "@/lib/listCableDisplay";
+import { workspaceBranch } from "@/lib/branchScope";
 import { orderLightingGroups, sortByFixtureId } from "@/lib/equipmentListOrder";
 
 import { createBrowserId } from "@/lib/browserId";
@@ -92,6 +94,9 @@ const EMPTY_FORM: FormState = {
 };
 
 const LIST_SELECT = `
+  branch_id,
+  branch_transfer_id,
+  peer_list_id,
   id,
   reference,
   list_type,
@@ -147,6 +152,10 @@ function typeIcon(type: EquipmentListType, size = 14) {
   return <BriefcaseBusiness size={size} />;
 }
 
+function emptyBranchForm(): FormState {
+  return { ...EMPTY_FORM, transferLocationCode: workspaceBranch() === "ksa" ? "DUBAI" : "KSA" };
+}
+
 function formatShortDate(value: string | null) {
   if (!value) return "";
   const date = new Date(`${value}T00:00:00`);
@@ -195,6 +204,7 @@ function statusClass(status: EquipmentListStatus) {
 }
 
 function sidebarStatusLabel(list: EquipmentList) {
+  if (list.branch_transfer_id && list.list_type === "transfer_out") return list.status === "closed" ? "Received" : "In Transit";
   if (list.list_type === "transfer_out") {
     if (["active", "partially_returned"].includes(list.status)) return "Awaiting sync";
     if (list.status === "closed") return "Delivery note";
@@ -301,7 +311,7 @@ export default function EquipmentListsSidebar() {
   const [selectedType, setSelectedType] = useState<EquipmentListType | null>(
     null,
   );
-  const [form, setForm] = useState<FormState>(EMPTY_FORM);
+  const [form, setForm] = useState<FormState>(emptyBranchForm);
 
   useEffect(() => {
     let cancelled = false;
@@ -521,7 +531,7 @@ export default function EquipmentListsSidebar() {
       } else {
         groups.set(key, {
           key,
-          displayName: item.display_name,
+          displayName: listCableDisplayName(item),
           items: [item],
         });
       }
@@ -683,7 +693,7 @@ export default function EquipmentListsSidebar() {
     if (saving) return;
     setCreateOpen(false);
     setSelectedType(null);
-    setForm(EMPTY_FORM);
+    setForm(emptyBranchForm());
     setError("");
   }
 
@@ -691,7 +701,7 @@ export default function EquipmentListsSidebar() {
     if (type === "internal_use" && !canManageLists) return;
     if (type === "maintenance" && !canCreateMaintenance) return;
     setSelectedType(type);
-    setForm(EMPTY_FORM);
+    setForm(emptyBranchForm());
     setError("");
   }
 
@@ -819,7 +829,7 @@ export default function EquipmentListsSidebar() {
       const userId = currentUserId || getUserId();
       if (!userId) throw new Error("Please sign in again before creating a list.");
 
-      const dubai = locations.find((location) => location.code === "DUBAI");
+      const dubai = locations.find((location) => location.code === (workspaceBranch() === "ksa" ? "KSA" : "DUBAI"));
       const transferLocation = locations.find(
         (location) => location.code === form.transferLocationCode,
       );
@@ -854,13 +864,13 @@ export default function EquipmentListsSidebar() {
               : null,
         from_location_name:
           selectedType === "transfer_out"
-            ? "Dubai Warehouse"
+            ? (workspaceBranch() === "ksa" ? "KSA" : "Dubai Warehouse")
             : selectedType === "transfer_in"
               ? transferLocationName
               : null,
         destination_name:
           selectedType === "transfer_in"
-            ? "Dubai Warehouse"
+            ? (workspaceBranch() === "ksa" ? "KSA" : "Dubai Warehouse")
             : selectedType === "transfer_out"
               ? transferLocationName
               : null,
@@ -899,7 +909,7 @@ export default function EquipmentListsSidebar() {
       window.dispatchEvent(new CustomEvent(EQUIPMENT_LISTS_EVENT, {detail:{listId:created.id,status:created.status}}));
       setCreateOpen(false);
       setSelectedType(null);
-      setForm(EMPTY_FORM);
+      setForm(emptyBranchForm());
     } catch (createError: any) {
       console.error("create equipment list error", createError);
       setError(createError?.message || "Failed to create list.");
@@ -961,6 +971,7 @@ export default function EquipmentListsSidebar() {
 
               {EQUIPMENT_LIST_TYPE_OPTIONS.filter(
                 (option) =>
+                  option.value !== "transfer_in" &&
                   (option.value !== "internal_use" || canManageLists) &&
                   (option.value !== "maintenance" || canCreateMaintenance),
               ).map((option) => (
@@ -1105,7 +1116,7 @@ export default function EquipmentListsSidebar() {
                   </div>
                 ) : activeListItems.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-gray-300 px-3 py-5 text-center text-[10px] leading-4 text-gray-500">
-                    {activeList.list_type === "transfer_in" ? "Open Inventory, then tap the blue In KSA badge to select equipment for this draft." : "Select equipment from the inventory and add its quantity or serial numbers here."}
+                    {activeList.list_type === "transfer_in" ? "Incoming equipment is linked to its dispatch from the other branch." : "Select equipment from the inventory and add its quantity or serial numbers here."}
                   </div>
                 ) : (
                   <div className="max-h-[42vh] space-y-1.5 overflow-y-auto overscroll-contain pr-1">
@@ -1464,7 +1475,7 @@ function ListFields({
   updateForm: <K extends keyof FormState>(key: K, value: FormState[K]) => void;
 }) {
   const externalLocations = locations.filter(
-    (location) => location.code !== "DUBAI",
+    (location) => location.code !== (workspaceBranch() === "ksa" ? "KSA" : "DUBAI"),
   );
 
   if (type === "dry_hire") {

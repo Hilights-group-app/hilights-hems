@@ -1,4 +1,5 @@
 "use client";
+import { workspaceBranch } from "@/lib/branchScope";
 import { useEffect,useMemo,useRef,useState } from "react";
 import Link from "next/link";
 import { AlertTriangle,Check,ChevronLeft,ChevronRight,Loader2,RefreshCw,Search } from "lucide-react";
@@ -10,7 +11,7 @@ import MissingEquipmentDialog from "./MissingEquipmentDialog";
 import { MISSING_EQUIPMENT_EVENT,MISSING_SELECT,missingSearchPattern,type MissingEquipment } from "@/lib/missingEquipment";
 
 const PAGE_SIZE=50;
-function date(value:string|null) {if(!value)return "—";const time=new Date(value);return Number.isFinite(time.getTime())?new Intl.DateTimeFormat("en-GB",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Dubai"}).format(time):"—";}
+function date(value:string|null) {if(!value)return "—";const time=new Date(value);return Number.isFinite(time.getTime())?new Intl.DateTimeFormat("en-GB",{dateStyle:"medium",timeStyle:"short",timeZone:workspaceBranch()==="ksa"?"Asia/Riyadh":"Asia/Dubai"}).format(time):"—";}
 export default function MissingEquipmentClient() {
   const client=useMemo(()=>createClient(),[]),[owner,setOwner]=useState(()=>getUserId()||"");
   const [query,setQuery]=useState(""),[search,setSearch]=useState(""),[filter,setFilter]=useState("missing"),[page,setPage]=useState(0),[revision,setRevision]=useState(0);

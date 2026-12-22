@@ -1,4 +1,5 @@
 import { offlineFetch } from "@/lib/offline";
+import { branchFetch, workspaceBranch } from "@/lib/branchScope";
 import { createBrowserClient } from "@supabase/ssr";
 import type { AuthError, Session } from "@supabase/supabase-js";
 
@@ -11,7 +12,7 @@ function makeClient() {
   return createBrowserClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    { global: { fetch: offlineFetch } }
+    { global: { fetch: branchFetch(workspaceBranch(), offlineFetch) } }
   );
 }
 

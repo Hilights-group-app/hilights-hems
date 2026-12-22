@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { workspaceBranch } from "@/lib/branchScope";
 
 export type MatrixManualOrder = {
   blockOrder: string[];
@@ -138,7 +139,8 @@ export function useMatrixManualOrder(
     setOrder(normalizeMatrixOrder(null));
     if (!categoryId || !subcategoryId) return;
 
-    const cacheKey = `hems:${categoryId}:${subcategoryId}:matrix-manual-order-v1`;
+    const branch = workspaceBranch();
+    const cacheKey = `hems:${branch}:${categoryId}:${subcategoryId}:matrix-manual-order-v1`;
     let seed: MatrixManualOrder | undefined;
     // Only the desktop admin may migrate a legacy browser's saved arrangement.
     if (seedFromDesktop) {
@@ -157,10 +159,11 @@ export function useMatrixManualOrder(
     };
     const write = async (value: MatrixManualOrder, ignoreDuplicates = false) => {
       const { error } = await supabase.from("matrix_manual_orders").upsert({
+        branch_id: branch,
         subcategory_id: subcategoryId,
         block_order: value.blockOrder,
         item_order_by_block: value.itemOrderByBlock,
-      }, { onConflict: "subcategory_id", ignoreDuplicates });
+      }, { onConflict: "branch_id,subcategory_id", ignoreDuplicates });
       if (error) throw error;
     };
     const sync = createMatrixOrderSync({

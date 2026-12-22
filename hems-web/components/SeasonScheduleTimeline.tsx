@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, type CSSProperties } from "react";
 import { Check, Clock3, MapPin } from "lucide-react";
-import { buildSeasonMonths, clippedMonthSpan } from "@/lib/eventScheduleSeason";
+import { buildSeasonMonths, clippedMonthSpan, SEASON_PHASE_COLOURS, seasonPhaseColour } from "@/lib/eventScheduleSeason";
 import { scheduleDateLabel, scheduleEntryKind, type ScheduleEntry } from "@/lib/eventSchedule";
 import { scheduleScrollport, scheduleViewportTop, scrollScheduleRow } from "@/lib/eventScheduleViewport";
 import styles from "./EventSchedule.module.css";
@@ -75,6 +75,8 @@ export default function SeasonScheduleTimeline({
 }) {
   const monthModels = useMemo(() => buildSeasonMonths(entries, months, today), [entries, months, today]);
   const visibleMonths = useMemo(() => monthModels.filter(month => month.entries.length), [monthModels]);
+  const hasHire = entries.some(entry => scheduleEntryKind(entry) === "dry_hire");
+  const hasLocal = !hasHire || entries.some(entry => scheduleEntryKind(entry) !== "dry_hire");
   const anchor = useMemo(() => {
     const currentMonth = today.slice(0, 7);
     for (const month of visibleMonths) {
@@ -181,6 +183,7 @@ export default function SeasonScheduleTimeline({
               ref={isAnchor ? upcomingRef : undefined}
               type="button"
               className={styles.seasonEventRow}
+              data-event-type={scheduleEntryKind(row.entry) === "dry_hire" ? "dry_hire" : "local_event"}
               data-season-upcoming={isAnchor || undefined}
               data-selected={selected || undefined}
               onClick={() => onSelectEntry(row.entry.id, row.firstDate)}
@@ -203,7 +206,7 @@ export default function SeasonScheduleTimeline({
                   return <span
                     key={`${span.phase}:${span.start}:${span.end}:${spanIndex}`}
                     className={`${styles.seasonBar} ${styles[`seasonBar_${span.phase}`]}`}
-                    style={{ gridColumn: `${clipped.startDay} / span ${clipped.endDay - clipped.startDay + 1}` }}
+                    style={{ gridColumn: `${clipped.startDay} / span ${clipped.endDay - clipped.startDay + 1}`, backgroundColor: seasonPhaseColour(row.entry, span.phase) }}
                     title={`${span.phase}: ${shortDate(span.start)} – ${shortDate(span.end)}`}
                   />;
                 })}
@@ -215,9 +218,16 @@ export default function SeasonScheduleTimeline({
     </div>
 
     <footer className={styles.seasonLegend}>
-      <span><i className={styles.legendSetup} />Setup</span>
-      <span><i className={styles.legendEvent} />Event</span>
-      <span><i className={styles.legendDismantle} />Dismantle</span>
+      {hasLocal ? <>
+        <span><i className={styles.legendSetup} />{hasHire ? "Local setup" : "Setup"}</span>
+        <span><i className={styles.legendEvent} />{hasHire ? "Local event" : "Event"}</span>
+        <span><i className={styles.legendDismantle} />Dismantle</span>
+      </> : null}
+      {hasHire ? <>
+        <span><i style={{ backgroundColor: SEASON_PHASE_COLOURS.dry_hire.setup }} />Collection</span>
+        <span><i style={{ backgroundColor: SEASON_PHASE_COLOURS.dry_hire.event }} />Dry Hire</span>
+        <span><i style={{ backgroundColor: SEASON_PHASE_COLOURS.dry_hire.dismantling }} />Return</span>
+      </> : null}
       <span><Check size={12} className={styles.legendCheck} />Completed</span>
     </footer>
   </div>;

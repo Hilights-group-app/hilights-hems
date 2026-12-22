@@ -1,12 +1,9 @@
 import { offlineStore } from "@/lib/offline";
 import { createClient } from "@/lib/supabase/client";
 
-export type UserRole =
-  | "admin"
-  | "warehouse_manager"
-  | "project_manager"
-  | "head"
-  | "viewer";
+import { effectiveUserRole, type UserRole } from "@/lib/userRoles";
+import { workspaceBranch } from "@/lib/branchScope";
+export type { UserRole } from "@/lib/userRoles";
 
 export type UserDepartment = "lighting" | "video" | "rigging";
 
@@ -14,6 +11,7 @@ const ROLE_KEY = "hems:user_role";
 const NAME_KEY = "hems:user_name";
 const DEPT_KEY = "hems:user_department";
 const USER_ID_KEY = "hems:user_id";
+const USER_BRANCH_KEY = "hems:user_branch";
 
 export function setUserRole(role: string) {
   if (typeof window === "undefined") return;
@@ -24,7 +22,13 @@ export function getUserRole(): UserRole | null {
   if (typeof window === "undefined") return null;
   const role = localStorage.getItem(ROLE_KEY);
   if (!role) return null;
-  return role as UserRole;
+  return effectiveUserRole(role, localStorage.getItem(USER_BRANCH_KEY), workspaceBranch());
+}
+
+export function setUserBranch(branch: string | null | undefined) {
+  if (typeof window === "undefined") return;
+  if (branch === "dubai" || branch === "ksa") localStorage.setItem(USER_BRANCH_KEY, branch);
+  else localStorage.removeItem(USER_BRANCH_KEY);
 }
 
 export function setUserName(name: string) {
@@ -71,7 +75,10 @@ export function clearAuthStore() {
   localStorage.removeItem(NAME_KEY);
   localStorage.removeItem(DEPT_KEY);
   localStorage.removeItem(USER_ID_KEY);
+  localStorage.removeItem(USER_BRANCH_KEY);
   localStorage.removeItem("hems:active-equipment-list-id");
+  localStorage.removeItem("hems:active-equipment-list-id:dubai");
+  localStorage.removeItem("hems:active-equipment-list-id:ksa");
 
   try {
     for (let index = sessionStorage.length - 1; index >= 0; index -= 1) {
@@ -112,10 +119,11 @@ export function isHead(): boolean {
 }
 
 export function canEditInventory(): boolean {
-  // Warehouse management is a Lists capability, not permission to change stock.
-  // Keep this separate from canManageEquipmentLists so picking, dispatch and
-  // receiving equipment remain available to Warehouse Managers.
-  return getUserRole() === "admin";
+  return ["admin", "technical_director"].includes(getUserRole() || "");
+}
+
+export function canDeleteInventory(): boolean {
+  return ["admin", "technical_director"].includes(getUserRole() || "");
 }
 
 export function canReorderInventory(): boolean {
@@ -127,17 +135,17 @@ export function canImportInventory(): boolean {
 }
 
 export function canCreateEquipmentLists(): boolean {
-  return ["admin","warehouse_manager","head","viewer"].includes(getUserRole()||"");
+  return ["admin","warehouse_manager","head","viewer","technical_director"].includes(getUserRole()||"");
 }
 
 export function canCreateMaintenanceLists(): boolean {
   const role = getUserRole();
-  return role === "admin" || role === "warehouse_manager" || role === "head";
+  return role === "admin" || role === "technical_director" || role === "warehouse_manager" || role === "head";
 }
 
 export function canManageEquipmentLists(): boolean {
   const role = getUserRole();
-  return role === "admin" || role === "warehouse_manager";
+  return role === "admin" || role === "technical_director" || role === "warehouse_manager";
 }
 
 export function canEditReportForDepartment(
@@ -145,7 +153,7 @@ export function canEditReportForDepartment(
 ): boolean {
   const role = getUserRole();
 
-  if (role === "admin") return true;
+  if (role === "admin" || role === "technical_director") return true;
   if (role !== "head" || !department) return false;
 
   return getUserDepartment() === department;
@@ -194,7 +202,7 @@ export function canAccessReports(): boolean {
     role === "warehouse_manager" ||
     role === "head" ||
     role === "viewer"
-    || role === "project_manager"
+    || role === "project_manager" || role === "technical_director"
   );
 }
 

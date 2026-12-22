@@ -3,6 +3,7 @@ import { useEffect,useRef,useState } from "react";
 import { Download,Loader2,X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { getUserId } from "@/lib/authStore";
+import { workspaceBranch } from "@/lib/branchScope";
 import { isOffline } from "@/lib/offline";
 
 export default function InventoryStockPdfButton({subcategoryId,stockPath}:{subcategoryId:string;stockPath?:string}) {
@@ -17,7 +18,7 @@ export default function InventoryStockPdfButton({subcategoryId,stockPath}:{subca
     const timer=setTimeout(()=>controller.abort(),120000);
     try {
       const [{readInventoryStock},{makeInventoryStockPdf}]=await Promise.all([import("@/lib/inventoryStockData"),import("@/lib/inventoryStockPdf")]);
-      const stock=await readInventoryStock(createClient(),subcategoryId,controller.signal,new Date(),stockPath);
+      const stock=await readInventoryStock(createClient(),subcategoryId,controller.signal,new Date(),stockPath,workspaceBranch());
       if(!active.current||controller.signal.aborted||getUserId()!==owner||isOffline())throw new Error("Export cancelled or the connection/user changed. Retry online.");
       const result=await makeInventoryStockPdf(stock,controller.signal);
       if(!active.current||getUserId()!==owner||isOffline())return;

@@ -3,6 +3,12 @@ import type { CalendarEvent, CalendarEventType } from "./calendarEvents";
 import type { CalendarDay, CalendarDayRecord } from "./calendarDailySchedule";
 
 export type ScheduleType = "local_event" | "dry_hire";
+export type ScheduleFilter = ScheduleType | "all";
+export const SCHEDULE_TYPE_OPTIONS = [
+  { value: "local_event", label: "Local Events" },
+  { value: "dry_hire", label: "Dry Hire" },
+  { value: "all", label: "All" },
+] as const;
 export type ScheduleRecord = Pick<EquipmentList,
   "id" | "reference" | "status" | "event_name" | "venue" | "client_company" |
   "setup_date" | "dismantling_date" | "pickup_date" | "return_date" | "created_by_name"
@@ -48,9 +54,9 @@ export function scheduleDate(value: string | null | undefined): string | null {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? value : null;
 }
 
-export function scheduleToday(now = new Date()): string {
+export function scheduleToday(now = new Date(), timeZone = "Asia/Dubai"): string {
   const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Asia/Dubai", year: "numeric", month: "2-digit", day: "2-digit",
+    timeZone, year: "numeric", month: "2-digit", day: "2-digit",
   }).formatToParts(now);
   const part = (type: string) => parts.find(value => value.type === type)!.value;
   return `${part("year")}-${part("month")}-${part("day")}`;

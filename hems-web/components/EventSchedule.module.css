@@ -640,6 +640,30 @@ a.location:hover { color: #a81524; text-decoration: underline; }
 .pdfAction { position: relative; display: flex; min-width: 0; }
 .pdfNotice { position: absolute; top: calc(100% + .4rem); right: 0; z-index: 60; width: min(18rem,calc(100vw - 1.5rem)); padding: .7rem; border: 1px solid #f0c4c8; border-radius: .55rem; background: #fff7f7; color: #92202c; font-size: .75rem; line-height: 1.45; box-shadow: 0 5px 18px rgb(0 0 0 / .1); }
 .pdfNotice button { float: right; display: grid; place-items: center; margin: 0 0 .2rem .4rem; padding: .1rem; border: 0; background: transparent; color: inherit; }
+.pdfMenu { position: absolute; top: calc(100% + .35rem); right: 0; z-index: 100; min-width: 10rem; padding: .3rem; border: 1px solid #dce0e7; border-radius: .6rem; background: #fff; box-shadow: 0 8px 24px rgb(15 23 42 / 15%); }
+.pdfMenu button { display: block; width: 100%; min-height: 2.25rem; padding: .5rem .65rem; border: 0; border-radius: .35rem; background: transparent; color: #27303d; font-size: .75rem; text-align: left; cursor: pointer; }
+.pdfMenu button:hover,.pdfMenu button:focus-visible { background: #fff0f1; color: #a81524; }
+.pdfMenuHeading { display: block; padding: .3rem .65rem; color: #697386; font-size: .625rem; font-weight: 700; }
+.pdfMenuSeparator { height: 1px; margin: .3rem; background: #e5e7eb; }
+.pdfMenu .pdfPeriodOption { display: flex; align-items: center; gap: .4rem; }
+.pdfPeriodOption[aria-checked="true"] { background: #fff0f1; color: #a81524; }
+.pdfPeriodCheck { display: inline-flex; flex-shrink: 0; width: .85rem; }
+.headerActions .pdfButton { width: auto; gap: .25rem; }
+.scheduleTypeSwitch { display: inline-flex; flex: 0 0 auto; gap: .15rem; padding: .15rem; border: 1px solid #e1e4e9; border-radius: .5rem; background: #f3f4f6; }
+.scheduleTypeSwitch button { min-height: 1.8rem; padding: .3rem .5rem; border: 1px solid transparent; border-radius: .35rem; background: transparent; color: #596476; font-size: .6875rem; font-weight: 650; white-space: nowrap; cursor: pointer; }
+.scheduleTypeSwitch button[aria-pressed="true"] { border-color: #f0c8cc; background: #fff; color: #a81524; box-shadow: 0 1px 3px rgb(15 23 42 / 8%); }
+.scheduleTypeSwitch button[data-schedule-type="dry_hire"][aria-pressed="true"] { border-color: #bfdbfe; color: #1d4ed8; }
+.seasonEventRow[data-event-type="dry_hire"] .seasonEventText strong { color: #1d4ed8; }
+.seasonEventRow[data-event-type="dry_hire"]:hover,.seasonEventRow[data-event-type="dry_hire"][data-selected="true"] { background: #eff6ff; }
+.seasonEventRow[data-event-type="dry_hire"][data-season-upcoming="true"] { box-shadow: inset 3px 0 #2563eb; }
+@media (max-width: 639px) {
+  .header { flex-wrap: wrap; }
+  .scheduleTypeSwitch { order: 3; flex: 1 0 100%; }
+  .scheduleTypeSwitch button { flex: 1; min-height: 2.75rem; }
+}
+@media (pointer: coarse) {
+  .pdfMenu button,.scheduleTypeSwitch button { min-height: 2.75rem; }
+}
 @media (max-width: 767px) {
   .page[data-schedule-view="month"] .filters { display: none; }
 }

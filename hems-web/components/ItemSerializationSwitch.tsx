@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { isAdmin } from "@/lib/authStore";
 import { isOffline } from "@/lib/offline";
 import { serializationChanged, type SwitchableItem } from "@/lib/itemSerialization";
 
@@ -26,7 +27,7 @@ export default function ItemSerializationSwitch({ item, disabled, onChanged }: {
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   const lock = useRef(false);
   async function change(serialized: boolean) {
-    if (lock.current || disabled) return;
+    if (lock.current || disabled || !isAdmin()) return;
     if (isOffline()) { setError("The app is offline. Reconnect before changing serialization."); return; }
     const question = serialized
       ? `Enable Serialized for ${item.name}? New unit IDs will be created with empty serials and reports. Previously deleted report data cannot be restored.`
@@ -42,6 +43,7 @@ export default function ItemSerializationSwitch({ item, disabled, onChanged }: {
       setError((failure as {message?: string})?.message || "The change could not be confirmed. Reload inventory before retrying.");
     } finally { lock.current = false; setBusy(false); }
   }
+  if (!isAdmin()) return null;
   return <div>
     <SerializedSwitch checked={item.serialized !== false} disabled={disabled || busy} onChange={value => void change(value)} />
     {busy ? <p role="status" className="text-[10px] text-gray-600">Changing item type…</p> : null}

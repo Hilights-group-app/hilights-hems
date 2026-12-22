@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 import { createClient as createServerSupabase } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 
-type UserRole = "admin" | "warehouse_manager" | "viewer" | "head" | "project_manager";
+import { validateUserAssignment, type UserRole } from "@/lib/userRoles";
 type Department = "" | "lighting" | "video" | "rigging";
 
 async function requireAdmin() {
@@ -63,9 +63,9 @@ export async function POST(req: Request) {
       );
     }
 
-    if (!["admin", "warehouse_manager", "viewer", "head", "project_manager"].includes(role)) {
-      return NextResponse.json({ error: "Invalid role." }, { status: 400 });
-    }
+    let assignment;
+    try { assignment = validateUserAssignment(role, body?.branch_id); }
+    catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : "Invalid role or branch." }, { status: 400 }); }
 
     avatar_url = await storeAvatarPhoto(avatar_url);
 
@@ -92,6 +92,7 @@ export async function POST(req: Request) {
       id: createdUser.user.id,
       full_name,
       role,
+      branch_id: assignment.branch_id,
       department: department || null,
       avatar_url: avatar_url || null,
     });
@@ -112,6 +113,7 @@ export async function POST(req: Request) {
         email: createdUser.user.email ?? email,
         full_name,
         role,
+        branch_id: assignment.branch_id,
         department: department || "",
         avatar_url: avatar_url || "",
       },

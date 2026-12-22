@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { stripTypeScriptTypes } = require('node:module');
 const order = require('../lib/equipmentListOrder.ts');
+const cableDisplay = require('../lib/listCableDisplay.ts');
 const { draftGroupRank, moveDraftGroup } = require('../lib/draftItemOrder.ts');
 const { listReturnQuantities } = require('../lib/listReturnQuantities.ts');
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
@@ -22,7 +23,7 @@ function compile(code, deps, result) {
 }
 const labels = compile(section(source, 'function categoryLabel(', 'function scheduleRows('), {}, '{categoryLabel,categoryRank}');
 const metadataText = compile(section(source, 'function metadataText(', 'type EquipmentDisplayParts'), {}, 'metadataText');
-const groupItems = compile(section(source, 'function groupItems(', 'function categoryLabel('), order, 'groupItems');
+const groupItems = compile(section(source, 'function groupItems(', 'function categoryLabel('), {...order,...cableDisplay}, 'groupItems');
 const labelFunctions = compile(section(source, 'function formatUnitQuantity(', 'function groupItems('), {
   formatSquareMetres: value => `${value} SQM`,
 }, '{unitLabel,pdfUnitLabel,formatUnitQuantity}');
@@ -54,7 +55,7 @@ function pageGroups(items) {
 }
 function sidebarGroups(activeListItems) {
   return compile(section(sidebar, '  const activeListItemGroups = useMemo(', '\n  useEffect('), {
-    activeListItems, useMemo: fn => fn(), ...order,
+    activeListItems, useMemo: fn => fn(), ...order, ...cableDisplay,
   }, 'activeListItemGroups');
 }
 const subcategories = groups => groups.map(g => g.items[0].metadata.subcategory);
@@ -171,7 +172,24 @@ test('non-serialized matrix/cable child rows keep their existing length order an
   }, requested_quantity: 8 });
   const second = { ...first, id: id(2), inventory_record_id: id(1002), metadata: { ...first.metadata, row_label: '3m', unit_no: 3 }, requested_quantity: 5 };
   const groups = groupItems([first, second]);
-  assert.equal(groups.length, 1); assert.deepEqual(groups[0].items, [first, second]);
+  assert.equal(groups.length, 2);
+  assert.deepEqual(groups.map(group => group.items), [[first], [second]]);
+  assert.deepEqual(groups.map(group => group.displayName), ['Equipment 1 - 20m', 'Equipment 1 - 3m']);
+});
+
+test('cables repeat name and length on independent rows; serials, racks and LED stay grouped as before', () => {
+  const cable = line(1, 'dmx-cable', { inventory_record_type: 'matrix_row', parent_record_id: id(600),
+    display_name: 'DMX cable', requested_quantity: 10, metadata: { matrix_source: 'generic', item_type: 'cable', row_label: '5m' } });
+  const next = { ...cable, id: id(2), inventory_record_id: id(1002), requested_quantity: 15, metadata: { ...cable.metadata, row_label: '10m' } };
+  const before = JSON.stringify([cable, next]);
+  assert.deepEqual(groupItems([cable, next]).map(g => [g.displayName, g.items[0].requested_quantity, g.flatCable]),
+    [['DMX cable - 5m', 10, true], ['DMX cable - 10m', 15, true]]);
+  assert.deepEqual(sidebarGroups([cable, next]).map(g => g.displayName), ['DMX cable - 5m', 'DMX cable - 10m']);
+  assert.equal(cableDisplay.listCableDisplayName({ ...cable, display_name: 'DMX cable - 5m' }), 'DMX cable - 5m');
+  assert.equal(cableDisplay.listCableDisplayName({ ...cable, metadata: { ...cable.metadata, row_label: '' } }), 'DMX cable');
+  assert.equal(cableDisplay.isListCable({ ...cable, metadata: { matrix_source: 'led', cabinet_size: '500x500' } }), false);
+  assert.equal(cableDisplay.isListCable({ ...cable, metadata: { matrix_source: 'generic', item_type: 'rack', row_label: 'Contents' } }), false);
+  assert.equal(JSON.stringify([cable, next]), before);
 });
 
 test('drag remains available within a subcategory; dragging a fixture after cables cannot split the sections', () => {
@@ -222,6 +240,26 @@ async function pdfRows(items, list_type, status) {
   const build = compile(code, deps, 'createListPdf');
   await build(); return rows;
 }
+
+test('every list type and status exports one named quantity row per cable length, with independent receipts', async () => {
+  const a = line(1, 'dmx-cable', { display_name: 'DMX cable', inventory_record_type: 'matrix_row', parent_record_id: id(600),
+    requested_quantity: 10, approved_quantity: 10, returned_ok_quantity: 7,
+    metadata: { category: 'lighting', subcategory: 'dmx-cable', matrix_source: 'generic', item_type: 'cable', row_label: '5m' } });
+  const b = { ...a, id: id(2), inventory_record_id: id(1002), requested_quantity: 15, approved_quantity: 15,
+    returned_ok_quantity: 0, metadata: { ...a.metadata, row_label: '10m' } };
+  for (const list_type of ['local_event', 'dry_hire', 'transfer_out', 'transfer_in', 'maintenance', 'internal_use']) {
+    for (const status of ['draft', 'pending', 'active', 'partially_returned', 'closed']) {
+      const rows = await pdfRows([a,b], list_type, status);
+      const equipment = rows.filter(row => row[0].rowKind === 'item');
+      assert.equal(equipment.length, 2, `${list_type} ${status}`);
+      assert.deepEqual(equipment.map(row => row[0].primaryText), ['DMX cable - 5m', 'DMX cable - 10m']);
+      assert.ok(equipment.every(row => row[1].content !== ''), 'no empty cable parent headings');
+      if (activePdf.showActivePdfColumns({list_type,status})) {
+        assert.deepEqual(equipment.map(row => row.slice(1).map(cell => cell.content)), [['10','7','3'], ['15','0','15']]);
+      } else assert.deepEqual(equipment.map(row => row[1].content), ['10 Units', '15 Units']);
+    }
+  }
+});
 
 for (const list_type of ['local_event', 'dry_hire', 'transfer_out', 'transfer_in', 'maintenance', 'internal_use']) {
   test(`${list_type}: numeric fixture IDs and Lighting section order stay identical in Draft, Pending, Active and Closed PDF`, async () => {

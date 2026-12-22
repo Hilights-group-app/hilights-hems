@@ -1,5 +1,7 @@
 (function () {
   'use strict';
+  const branch = localStorage.getItem('hems:inventory-branch:v1') === 'ksa' ? 'ksa' : 'dubai';
+  const branchName = branch === 'ksa' ? 'KSA' : 'Dubai Warehouse';
   const S = window.HEMSOffline, $ = id => document.getElementById(id);
   let confirmedOffline = navigator.onLine === false;
   let user = S.owner(), data = [], drafts = [], selected = null, view = 'inventory', busy = false, loadVersion = 0, tableData = {}, visibleCounts = [];
@@ -17,11 +19,13 @@
   function photo(source) { const url=safePhoto(source); if(!url)return null; const img=el('img',null,'photo');img.src=url;img.alt='Equipment photo';img.loading='lazy';img.onerror=()=>img.remove();
     if(url.startsWith('https://'))void S.get(user,`photo:${url}`).then(saved=>{if(saved?.blob&&img.isConnected){const blobURL=URL.createObjectURL(saved.blob);img.src=blobURL;img.onload=()=>URL.revokeObjectURL(blobURL);}}).catch(()=>{});
     return img; }
-  const role = () => localStorage.getItem('hems:user_role') || 'viewer';
+  const role = () => {
+    const assigned = localStorage.getItem('hems:user_role') || 'viewer';
+    return ['warehouse_manager','head','project_manager','technical_director'].includes(assigned) && localStorage.getItem('hems:user_branch') !== branch ? 'viewer' : assigned;
+  };
   const canEdit = draft => S.editable(draft,user,role());
   function offlineMessage() { message('App offline. Only local draft editing is available. Submit, inventory edits, Receive and Tested require an online connection.'); }
   function status() {
-    $('connection').textContent=!confirmedOffline && navigator.onLine ? 'Online' : 'Offline'; $('connection').classList.toggle('online',!confirmedOffline && navigator.onLine);
     $('notice').textContent = !confirmedOffline && navigator.onLine ? 'Saved workspace · data may be out of date. Sync drafts, then return to the online app for current stock and Submit.' : 'Offline · last saved data on this device · inventory and reports are read-only';
     $('sync').disabled=confirmedOffline || !navigator.onLine || busy;
   }
@@ -169,8 +173,9 @@
     });
   }
   function createDraft() {
+    if (role() === 'project_manager') { message('This role can only view lists in this branch.'); return; }
     if(!user){message('Sign in online first.');return;}
-    const allowed=Object.entries(typeNames).filter(([type])=>type!=='internal_use'||['admin','warehouse_manager'].includes(role())).filter(([type])=>type!=='maintenance'||['admin','warehouse_manager','head'].includes(role()));
+    const allowed=Object.entries(typeNames).filter(([type])=>type!=='transfer_in').filter(([type])=>type!=='internal_use'||['admin','warehouse_manager','technical_director'].includes(role())).filter(([type])=>type!=='maintenance'||['admin','warehouse_manager','technical_director','head'].includes(role()));
     modal('Create local draft',form=>{
       choice(form,'List type','list_type',allowed,'dry_hire');
       field(form,'Customer / Event / Purpose','title','','text',true);
@@ -181,11 +186,11 @@
       const type=String(form.get('list_type')),id=S.uuid(),title=String(form.get('title')).trim(),place=String(form.get('place')).trim(),date=String(form.get('date')),end=String(form.get('end'));
       if(['dry_hire','local_event'].includes(type)&&!end)throw new Error('A return or dismantling date is required.');
       if(['local_event','transfer_out','maintenance','internal_use'].includes(type)&&!place)throw new Error('Complete the venue, destination, repair company or assigned user.');
-      const list={id,list_type:type,status:'draft',created_by:user,created_by_name:localStorage.getItem('hems:user_name')||'',notes:String(form.get('notes')),reference:'',
+      const list={id,branch_id:branch,list_type:type,status:'draft',created_by:user,created_by_name:localStorage.getItem('hems:user_name')||'',notes:String(form.get('notes')),reference:'',
         client_company:type==='dry_hire'?title:null,event_name:type==='local_event'?title:null,venue:type==='local_event'?place:null,
         purpose:type==='internal_use'?title:null,assigned_to:type==='internal_use'?place:null,
-        from_location_name:type==='transfer_out'?'Dubai Warehouse':type==='transfer_in'?'KSA':null,
-        destination_name:type==='transfer_in'?'Dubai Warehouse':type==='transfer_out'?place:null,
+        from_location_name:type==='transfer_out'?branchName:null,
+        destination_name:type==='transfer_out'?place:null,
         repair_company:type==='maintenance'?place:null,pickup_date:type==='dry_hire'?date:null,return_date:type==='dry_hire'?end:null,
         setup_date:type==='local_event'?date:null,dismantling_date:type==='local_event'?end:null,loading_date:type==='transfer_out'?date:null,
         receiving_date:type==='transfer_in'?date:null,maintenance_sent_date:type==='maintenance'?date:null};

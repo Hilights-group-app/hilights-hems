@@ -220,7 +220,7 @@ export default function HomeRightSidebar() {
     async function loadMaintenance() {
       if (!isCurrent()) return;
       const role = getUserRole() ?? "";
-      if (!["admin", "warehouse_manager", "head"].includes(role)) {
+      if (!["admin", "technical_director", "warehouse_manager", "head"].includes(role)) {
         maintenanceAlerts = [];
         lastMaintenanceRead = Date.now();
         publishAlerts();

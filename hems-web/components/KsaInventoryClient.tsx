@@ -6,14 +6,16 @@ import { ArrowLeft, Building2, Check, Loader2, Plus, RefreshCw, Search } from "l
 import { createClient } from "@/lib/supabase/client";
 import { ACTIVE_EQUIPMENT_LIST_KEY, ACTIVE_EQUIPMENT_LIST_EVENT, EQUIPMENT_LISTS_EVENT, EQUIPMENT_LIST_ITEMS_EVENT, type EquipmentList } from "@/lib/equipmentLists";
 import KsaDraftItemPicker from "@/components/KsaDraftItemPicker";
-import type { KsaInventoryGroup } from "@/lib/ksaInventory";
+import { ksaCategoryLabel, ksaStockQuantity, type KsaInventoryGroup, type KsaUnitChoice } from "@/lib/ksaInventory";
 
 type KsaStock = KsaInventoryGroup;
 type IncomingList = EquipmentList;
 type LegacyTransfer = {id: string; reference: string; destination_name: string | null};
 const inputClass = "min-h-11 w-full rounded-xl border border-gray-200 bg-white px-3 text-base text-gray-900 outline-none focus:border-blue-500 sm:text-xs";
 
-export default function KsaInventoryClient() {
+export default function KsaInventoryClient({ inventoryMode = false, initialSearch = "" }: {
+  inventoryMode?: boolean; initialSearch?: string;
+}) {
   const supabase = useMemo(() => createClient(), []);
   const [stock, setStock] = useState<KsaStock[]>([]);
   const [lists, setLists] = useState<IncomingList[]>([]);
@@ -21,8 +23,9 @@ export default function KsaInventoryClient() {
   const [selectedId, setSelectedId] = useState("");
   const [userId, setUserId] = useState<string | null>(null);
   const [manager, setManager] = useState(false);
-  const [search, setSearch] = useState("");
-  const [query, setQuery] = useState("");
+  const [search, setSearch] = useState(initialSearch);
+  const [query, setQuery] = useState(initialSearch);
+  const [serialItem, setSerialItem] = useState<KsaStock | null>(null);
   const [loading, setLoading] = useState(true);
   const [paging, setPaging] = useState(false);
   const [hasMore, setHasMore] = useState(false);
@@ -44,7 +47,7 @@ export default function KsaInventoryClient() {
 
   const readStock = useCallback(async (keyword: string, offset = 0, initial = false) => {
     const version = ++readVersion.current;
-    if (initial) setLoading(true);
+    if (initial) { setLoading(true); setStock([]); loadedCount.current = 0; }
     if (offset > 0) setPaging(true);
     try {
       const pages = offset === 0 && !initial ? Math.max(1, Math.ceil(loadedCount.current / 100)) : 1;
@@ -89,7 +92,7 @@ export default function KsaInventoryClient() {
     let selectedList = params.get("list");
     if (!selectedList) {try {selectedList=localStorage.getItem(ACTIVE_EQUIPMENT_LIST_KEY);} catch {}}
     if (selectedList) setSelectedId(selectedList);
-    const keyword=params.get("search") || "";
+    const keyword=initialSearch || params.get("search") || "";
     setSearch(keyword); setQuery(keyword);
     void (async () => {
       const [{data: authData,error:authError}, {data:isManager,error:managerError}] = await Promise.all([supabase.auth.getUser(),supabase.rpc("is_equipment_list_manager")]);
@@ -99,7 +102,7 @@ export default function KsaInventoryClient() {
       await readLists(authData.user.id,Boolean(isManager));
     })();
     return () => {alive.current = false; ++readVersion.current;};
-  }, [readLists,supabase]);
+  }, [readLists,supabase,initialSearch]);
 
   useEffect(() => {void readStock(query,0,true);}, [query,readStock]);
 
@@ -156,20 +159,13 @@ export default function KsaInventoryClient() {
     return [...groups.entries()];
   }, [stock]);
 
-  function stockQuantity(item: KsaStock, quantity: number) {
-    const area = Number(item.metadata?.cabinet_area_sqm);
-    if (item.record_type === "matrix_row" && Number.isFinite(area) && area > 0) {
-      return `${Number((quantity * area).toFixed(2))} SQM`;
-    }
-    return String(quantity);
-  }
-
   return <div className="min-h-full space-y-4 bg-gray-50 p-3 sm:p-5">
     <section className="rounded-2xl border border-gray-200 bg-white p-4 sm:p-5">
-      <Link href="/inventory" className="mb-4 inline-flex min-h-9 items-center gap-1.5 text-xs font-semibold text-gray-500"><ArrowLeft size={14}/>Inventory</Link>
+      {!inventoryMode ? <Link href="/inventory" className="mb-4 inline-flex min-h-9 items-center gap-1.5 text-xs font-semibold text-gray-500"><ArrowLeft size={14}/>Inventory</Link> : null}
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div><h1 className="flex items-center gap-2 text-xl font-bold text-gray-900"><Building2 size={22} className="text-blue-700"/>Equipment in KSA</h1>
-          <p className="mt-2 max-w-xl text-xs leading-5 text-gray-500">Choose a Transfer In draft, then tap + to select equipment to return to Dubai.</p></div>
+        <div><h1 className="flex items-center gap-2 text-xl font-bold text-gray-900"><Building2 size={22} className="text-blue-700"/>{inventoryMode ? "Inventory · KSA" : "Equipment in KSA"}</h1>
+          <p className="mt-2 max-w-xl text-xs leading-5 text-gray-500">{inventoryMode ? "Equipment currently in KSA, grouped by category. To return equipment to Dubai, select a Transfer In draft from Lists." : "Choose a Transfer In draft, then tap + to select equipment to return to Dubai."}</p>
+          {selectedDraft ? <Link href={`/inventory/lists/${selectedDraft.id}`} className="mt-2 inline-block rounded-lg bg-blue-50 px-2 py-1 text-xs font-semibold text-blue-800">Return to Dubai · {selectedDraft.reference}</Link> : null}</div>
         <button type="button" onClick={() => {setError("");void readStock(query);if(userId) void readLists(userId,manager);}}
           disabled={Boolean(busy)} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-gray-200 px-3 text-xs font-semibold text-gray-600"><RefreshCw size={14}/>Refresh</button>
       </div>
@@ -185,15 +181,16 @@ export default function KsaInventoryClient() {
     {loading && stock.length === 0 ? <div className="flex justify-center p-10"><Loader2 className="animate-spin text-blue-700"/></div> : null}
     {!loading && stock.length === 0 ? <div className="rounded-2xl border border-dashed border-gray-300 bg-white p-8 text-center text-sm text-gray-500">{query ? "No matching KSA equipment." : "No equipment currently in KSA."}</div> : null}
     {grouped.map(([category,items]) => <section key={category} className="rounded-2xl border border-gray-200 bg-white">
-      <div data-hems-block-header className="flex items-center justify-between rounded-t-2xl border-b border-gray-100 bg-white px-4 py-3"><h2 className="text-sm font-bold capitalize text-gray-900">{category}</h2><span className="text-xs text-gray-400">{items.length} items</span></div>
+      <div data-hems-block-header className="flex items-center justify-between rounded-t-2xl border-b border-gray-100 bg-white px-4 py-3"><h2 className="text-sm font-bold text-gray-900">{ksaCategoryLabel(category)}</h2><span className="text-xs text-gray-400">{items.length} items</span></div>
       <div className="divide-y divide-gray-100">{items.map((item) => <div key={`${item.record_type}:${item.record_id}`} className="flex items-start gap-3 p-4 sm:items-center">
         <div className="flex min-w-0 flex-1 items-start gap-3">
           <KsaEquipmentPhoto src={typeof item.metadata?.photo_url === "string" ? item.metadata.photo_url : null} name={item.display_name} />
           <div className="min-w-0 flex-1"><div className="break-words text-sm font-semibold text-gray-900">{item.display_name}</div>
 
           {item.block_name ? <div className="mt-1 text-[11px] text-gray-400">{item.block_name}</div> : null}
-          <div className="mt-2 flex flex-wrap gap-2 text-[11px]"><span className="rounded-md bg-blue-50 px-2 py-1 font-semibold text-blue-800">In KSA: {stockQuantity(item,item.in_ksa_quantity)}</span>
-            <span className="rounded-md bg-gray-100 px-2 py-1 text-gray-600">Unreserved: {stockQuantity(item,item.selectable_quantity)}</span>{item.reserved_quantity > 0 ? <span className="rounded-md bg-amber-50 px-2 py-1 text-amber-700">Selected for return: {stockQuantity(item,item.reserved_quantity)}</span> : null}</div>
+          <div className="mt-2 flex flex-wrap gap-2 text-[11px]"><span className="rounded-md bg-blue-50 px-2 py-1 font-semibold text-blue-800">In KSA: {ksaStockQuantity(item,item.in_ksa_quantity)}</span>
+            <span className="rounded-md bg-green-50 px-2 py-1 text-green-800">Available for return: {ksaStockQuantity(item,item.selectable_quantity)}</span>{item.reserved_quantity > 0 ? <span className="rounded-md bg-amber-50 px-2 py-1 text-amber-700">Selected for return: {ksaStockQuantity(item,item.reserved_quantity)}</span> : null}</div>
+          {item.record_type === "unit" ? <button type="button" onClick={() => setSerialItem(item)} className="mt-2 min-h-9 text-xs font-semibold text-blue-700 underline">View serial numbers</button> : null}
           </div>
         </div>
         {selectedDraft ? <button type="button" aria-label={`Add ${item.display_name} to draft`}
@@ -208,7 +205,41 @@ export default function KsaInventoryClient() {
         setMessage(`${quantity} unit(s) of ${pickerItem.display_name} added to ${selectedDraft.reference}.`);
         setPickerItem(null); notify(selectedDraft.id,selectedDraft.status);
       }} /> : null}
+    {serialItem ? <KsaSerialNumbers key={serialItem.parent_record_id} item={serialItem} onClose={() => setSerialItem(null)} /> : null}
   </div>;
+}
+
+function KsaSerialNumbers({ item, onClose }: { item: KsaStock; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [units, setUnits] = useState<KsaUnitChoice[]>([]);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const result = await createClient().rpc("hems_ksa_unit_choices", { p_item_id: item.parent_record_id });
+        if (result.error) throw result.error;
+        if (!cancelled) setUnits(result.data?.units || []);
+      } catch (cause) {
+        if (!cancelled) setError(cause instanceof Error ? cause.message : "Serial numbers could not be loaded.");
+      } finally { if (!cancelled) setLoading(false); }
+    })();
+    return () => { cancelled = true; };
+  }, [item.parent_record_id]);
+  useEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    return () => { element?.close(); };
+  }, []);
+  return <dialog ref={dialog} onCancel={onClose} className="m-auto w-[calc(100vw-2rem)] max-w-lg rounded-2xl p-0 backdrop:bg-black/40" aria-label={`KSA serials · ${item.display_name}`}>
+    <section className="flex max-h-[80dvh] w-full max-w-lg flex-col rounded-2xl bg-white p-4 shadow-xl">
+      <div className="flex items-start justify-between gap-3"><h2 className="text-sm font-bold">{item.display_name} · KSA serials</h2><button autoFocus type="button" onClick={onClose} className="min-h-10 shrink-0 rounded-lg bg-gray-100 px-3 text-xs font-semibold">Close</button></div>
+      <div className="mt-3 overflow-y-auto text-sm">
+        {loading ? <p role="status">Loading serials…</p> : error ? <p role="alert" className="text-red-700">{error}</p> : units.length === 0 ? <p>No KSA serials found.</p> : <ul className="divide-y divide-gray-100">{units.map(unit => <li key={unit.id} className="py-2"><span className="font-semibold">{unit.serial || `Unit ${unit.unit_no ?? ""}`}</span>{unit.unit_no != null ? <span className="ml-2 text-xs text-gray-500">ID {unit.unit_no}</span> : null}{!unit.selectable ? <span className="ml-2 text-xs text-amber-700">Selected for return</span> : null}</li>)}</ul>}
+      </div>
+    </section>
+  </dialog>;
 }
 
 function KsaEquipmentPhoto({src,name}: {src:string|null;name:string}) {

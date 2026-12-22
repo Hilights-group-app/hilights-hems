@@ -3,7 +3,7 @@ import { getUserId } from "@/lib/authStore";
 import type { Catalog } from "@/lib/catalogStore";
 import type { EquipmentList } from "@/lib/equipmentLists";
 
-type WorkspaceProfile = { role: string; department: string | null; avatar_url: string | null; full_name: string | null };
+type WorkspaceProfile = { role: string; branch_id: string | null; department: string | null; avatar_url: string | null; full_name: string | null };
 type ReadResult<T> = { data: T | null; error: any };
 const profileCache = new Map<string, { result: ReadResult<WorkspaceProfile>; at: number }>();
 const profileRequests = new Map<string, Promise<ReadResult<WorkspaceProfile>>>();
@@ -16,7 +16,7 @@ export function readWorkspaceProfile(client: SupabaseClient, userId: string) {
   const pending = profileRequests.get(userId);
   if (pending) return pending;
   const request = (async () => {
-    const result = await client.from("profiles").select("role,department,avatar_url,full_name").eq("id", userId).maybeSingle();
+    const result = await client.from("profiles").select("role,branch_id,department,avatar_url,full_name").eq("id", userId).maybeSingle();
     if (!result.error && result.data) profileCache.set(userId, { result, at: Date.now() });
     return result as ReadResult<WorkspaceProfile>;
   })().finally(() => profileRequests.delete(userId));

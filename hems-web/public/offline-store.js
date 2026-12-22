@@ -2,9 +2,11 @@
 (function (root) {
   'use strict';
   const copy = value => JSON.parse(JSON.stringify(value));
-  const DB = 'hems-offline-v1', OWNER = 'hems:offline:owner';
+  let branch = 'dubai';
+  try { if (root.localStorage?.getItem('hems:inventory-branch:v1') === 'ksa') branch = 'ksa'; } catch {}
+  const DB = 'hems-offline-branches-v2-' + branch, OWNER = 'hems:offline:owner';
   let opening;
-  const channel = typeof root.BroadcastChannel === 'function' ? new root.BroadcastChannel('hems-offline-data') : null;
+  const channel = typeof root.BroadcastChannel === 'function' ? new root.BroadcastChannel('hems-offline-data:' + branch) : null;
   let notifyTimer;
   const notify = () => {
     clearTimeout(notifyTimer);
@@ -65,6 +67,26 @@
     if (!user) return purge();
     if (owner() && owner() !== user) await purge();
     localStorage.setItem(OWNER, user);
+    // Keep old Dubai offline edits; never import the former company-wide stock cache.
+    if (branch === 'dubai' && !(await get(user, 'meta:branches-v2-import'))) {
+      let legacy;
+      try {
+        legacy = await new Promise((resolve, reject) => {
+          const request = indexedDB.open('hems-offline-v1', 1);
+          request.onupgradeneeded = () => request.result.createObjectStore('records', {keyPath:'key'});
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        const drafts = await new Promise((resolve, reject) => {
+          const tx = legacy.transaction('records', 'readonly');
+          const request = tx.objectStore('records').getAll(IDBKeyRange.bound(user + ':draft:', user + ':draft:\uffff'));
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        await transaction('readwrite', store => { for (const row of drafts) store.put(row); });
+        await put(user, 'meta:branches-v2-import', true);
+      } finally { legacy?.close(); }
+    }
   }
   function uuid() {
     const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -169,9 +191,10 @@
     return changeDraft(user, id, old => old ? { ...old, canEdit: false, list: { ...old.list, status: 'unavailable' }, error: reason, invalidatedAt: Date.now(), revision: old.revision + 1 } : null);
   }
   function editable(draft, user, role) {
-    if (!draft || draft.list.status !== 'draft') return false;
+    if (!draft || draft.list.status !== 'draft' || role === 'project_manager') return false;
+    if (draft.list.list_type === 'internal_use' && !['admin','warehouse_manager','technical_director'].includes(role)) return false;
     if (draft.baseline) return draft.canEdit === true;
-    return draft.list.created_by === user && (draft.list.list_type !== 'internal_use' || ['admin','warehouse_manager'].includes(role));
+    return draft.list.created_by === user && (draft.list.list_type !== 'internal_use' || ['admin','warehouse_manager','technical_director'].includes(role));
   }
   const DELETE = Symbol('delete-draft');
   async function changeDraft(user, id, update) {
