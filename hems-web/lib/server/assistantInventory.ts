@@ -23,6 +23,7 @@ export function assistantPeriod(start: unknown, end: unknown) {
     || end < start || Date.parse(end) - Date.parse(start) > 365 * 86400000) throw new AssistantError("Choose valid start and end dates, at most 366 days apart.");
   return { start, end };
 }
+const photo = (value: unknown): string | null => typeof value === "string" && value.trim() ? value.trim() : null;
 const number = (value: unknown) => Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0;
 
 /** Uses the caller's session and pinned branch; no privileged database client. */
@@ -52,10 +53,10 @@ export class AssistantInventory {
   private readCatalog() {
     this.catalog ??= Promise.all([
       this.all("categories", "id,slug,name", false), this.all("subcategories", "id,category_id,slug,name,type", false),
-      this.all("items", "id,name,subcategory_id,fixture_type"),
+      this.all("items", "id,name,subcategory_id,fixture_type,photo_url"),
       this.all("units", "id,item_id,serial,status,expiry_date,unit_no"),
-      this.all("matrix_models", "id,name,subcategory_id,item_type,block_name,total_qty,quantity_only,in_use_qty,maintenance_qty"),
-      this.all("matrix_rows", "id,item_id,model_id,size,cabinet_model,cable_length,qty,total_qty,in_use_qty,maintenance_qty"),
+      this.all("matrix_models", "id,name,subcategory_id,item_type,block_name,total_qty,quantity_only,in_use_qty,maintenance_qty,photo_data"),
+      this.all("matrix_rows", "id,item_id,model_id,size,cabinet_model,cable_length,qty,total_qty,in_use_qty,maintenance_qty,photo_data"),
     ]).then(([categories, subcategories, items, units, models, rows]) => ({ categories, subcategories, items, units, models, rows }));
     return this.catalog;
   }
@@ -100,7 +101,7 @@ export class AssistantInventory {
           physicalAvailable: units.reduce((n, unit) => n + unit.physical, 0),
           inUse: units.filter(unit => unit.status === "in_use").length,
           maintenance: units.filter(unit => ["maintenance", "failed"].includes(unit.status)).length, unit: "pcs" },
-        units, metadata: { ...place.metadata, item_id: item.id, fixture_type: item.fixture_type || null },
+        units, metadata: { ...place.metadata, item_id: item.id, fixture_type: item.fixture_type || null, photo_url: photo(item.photo_url) },
       });
     }
     for (const model of catalog.models) {
@@ -111,7 +112,7 @@ export class AssistantInventory {
           total: number(model.total_qty), available: available("matrix_model", model.id),
           physicalAvailable: available("matrix_model", model.id, "physical_available"),
           inUse: number(model.in_use_qty), maintenance: number(model.maintenance_qty), unit: "pcs" },
-        metadata: { ...place.metadata, matrix_source: "generic", item_type: model.item_type, model_id: model.id },
+        metadata: { ...place.metadata, matrix_source: "generic", item_type: model.item_type, model_id: model.id, photo_url: photo(model.photo_data) },
       });
     }
     for (const row of catalog.rows) {
@@ -131,6 +132,7 @@ export class AssistantInventory {
       choices.push({
         recordType: "matrix_row", recordId: row.id, parentId, block: model.block_name || null, units: [], stock,
         metadata: { ...place.metadata, model_id: model.id, matrix_row_id: row.id, matrix_source: led ? "led" : "generic",
+          photo_url: photo(row.photo_data) || photo(model.photo_data),
           item_type: model.item_type, cabinet_size: row.size, cabinet_model: row.cabinet_model, cable_length: row.cable_length,
           ...(area > 0 ? { cabinet_area_sqm: area } : {}) },
       });

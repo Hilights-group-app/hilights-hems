@@ -78,5 +78,18 @@ test('assistant Draft patches preserve data and enforce ownership, branch and co
    assert.equal(removed.items.length,state.snapshot.items.length-1);
    assert.deepEqual((await q('select * from units where id=$1',[serial.id]))[0],serial);
   });
+  await scenario('photo-only patches copy the real stock photo and preserve quantities, notes and unrelated rows',async()=>{
+   const state=await seed();await db.exec("reset role;set local request.jwt.claim.sub=''");
+   await q("update public.matrix_rows set photo_data=$2 where id=$1",[state.row.id,'https://example.com/source.jpg']);
+   await ctx(2);const initial=state.snapshot.items.find(i=>i.id===id(901));
+   const result=await run(args(state,id(930),[{...state.changes[0],requested_quantity:initial.requested_quantity,metadata:{photo_url:'https://example.com/forged.jpg'}}]));
+   const actual=result.items.find(i=>i.id===id(901));assert.equal(actual.requested_quantity,5);assert.equal(actual.metadata.photo_url,'https://example.com/source.jpg');
+   assert.equal(actual.id,initial.id);assert.equal(actual.created_at,initial.created_at);assert.equal(actual.notes,initial.notes);
+   assert.deepEqual(result.items.find(i=>i.id===id(902)),state.snapshot.items.find(i=>i.id===id(902)));
+   await q("update public.equipment_list_items set metadata=metadata || jsonb_build_object('photo_url','https://example.com/custom.jpg') where id=$1",[id(901)]);
+   state.snapshot=(await q('select public.hems_offline_draft_snapshot($1) result',[state.listId]))[0].result;
+   const next=await run(args(state,id(931),[{...state.changes[0],requested_quantity:5}]));
+   assert.equal(next.items.find(i=>i.id===id(901)).metadata.photo_url,'https://example.com/custom.jpg');
+  });
  }finally{await db.close();}
 });

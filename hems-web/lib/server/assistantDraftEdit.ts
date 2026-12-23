@@ -70,6 +70,10 @@ export async function prepareAssistantDraftEdit(context: AssistantContext, input
         throw new AssistantError("A selected serial is no longer available. Review the draft before editing.", 409);
       }
       const keep = existing.slice(0, request.quantity);
+      for (const row of keep) {
+        if (!String(row.metadata?.photo_url || "").trim() && choice.metadata.photo_url) changes.push({ ...row,
+          metadata: { ...row.metadata, photo_url: choice.metadata.photo_url } } as DraftEditIntent["changes"][number]);
+      }
       const extra = choice.units.filter(unit => unit.available > 0 && unit.status === "available"
         && !existing.some(row => row.inventory_record_id === unit.id)).slice(0, request.quantity - keep.length);
       for (const row of existing.slice(request.quantity)) changes.push({ ...row, requested_quantity: 0 } as DraftEditIntent["changes"][number]);
@@ -77,7 +81,8 @@ export async function prepareAssistantDraftEdit(context: AssistantContext, input
     } else {
       if (existing.length > 1) throw new AssistantError("This equipment already has duplicate rows. Review it in Lists first.");
       const next = prepared.intent.lines[0];
-      if (!existing.length || existing[0].requested_quantity !== next.requested_quantity) changes.push({ ...next, id: existing[0]?.id || next.id });
+      const needsPhoto = existing.length && !String(existing[0].metadata?.photo_url || "").trim() && Boolean(next.metadata.photo_url);
+      if (!existing.length || existing[0].requested_quantity !== next.requested_quantity || needsPhoto) changes.push({ ...next, id: existing[0]?.id || next.id });
     }
   }
   if (!changes.length) throw new AssistantError("This draft already has the requested quantities. Nothing needs changing.");

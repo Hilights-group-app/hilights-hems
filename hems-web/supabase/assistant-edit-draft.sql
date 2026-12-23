@@ -9,7 +9,7 @@ declare
  line public.equipment_list_items%rowtype; receipt public.hems_offline_sync_receipts%rowtype;
  current_items jsonb; expected_items jsonb; request_hash text; raw jsonb; stock jsonb; equipment jsonb;
  entry public.equipment_list_items%rowtype; planning jsonb; capacity integer; duplicates integer; ordinal integer;
- cat text; subcat text; canonical_meta jsonb;
+ cat text; subcat text; canonical_meta jsonb; source_photo text; fill_photo boolean;
 begin
  if caller is null or coalesce(public.hems_current_user_role(),'') not in ('admin','warehouse_manager','technical_director','head','viewer') then
   raise exception 'Your role cannot edit equipment drafts.' using errcode='42501';
@@ -95,12 +95,17 @@ begin
    'item_id',entry.parent_record_id,'unit_no',stock->'unit_no','fixture_type',equipment->'fixture_type');end if;
   if entry.inventory_record_type::text<>'unit' then canonical_meta:=canonical_meta || jsonb_build_object('matrix_source',
    case when entry.inventory_record_type::text='matrix_row' and nullif(stock->>'item_id','') is null then 'led' else 'generic' end);end if;
+  source_photo:=coalesce(nullif(btrim(case when entry.inventory_record_type::text='unit' then equipment->>'photo_url' else stock->>'photo_data' end),''),
+    nullif(btrim(equipment->>'photo_data'),''));
+  canonical_meta:=canonical_meta || jsonb_build_object('photo_url',source_photo);
   if not public.hems_can_edit_list_item(p_list_id,canonical_meta) then raise exception 'Equipment edit denied.' using errcode='42501'; end if;
   if line.id is not null then
    -- Preserve existing notes, IDs, order, names and timestamps for no-op lines.
-   if line.requested_quantity is distinct from entry.requested_quantity then
+   fill_photo:=nullif(btrim(line.metadata->>'photo_url'),'') is null and source_photo is not null;
+   if line.requested_quantity is distinct from entry.requested_quantity or fill_photo then
     update public.equipment_list_items set requested_quantity=entry.requested_quantity,
-     metadata=case when canonical_meta ? 'actual_sqm' then line.metadata || jsonb_build_object('actual_sqm',canonical_meta->'actual_sqm','requested_sqm',canonical_meta->'requested_sqm') else line.metadata end
+     metadata=(case when canonical_meta ? 'actual_sqm' then line.metadata || jsonb_build_object('actual_sqm',canonical_meta->'actual_sqm','requested_sqm',canonical_meta->'requested_sqm') else line.metadata end)
+       || case when fill_photo then jsonb_build_object('photo_url',source_photo) else '{}'::jsonb end
      where id=line.id and list_id=p_list_id;
    end if;
   else
