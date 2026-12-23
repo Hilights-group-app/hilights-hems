@@ -190,6 +190,10 @@ export function canEditReportForRoute(
   category: string,
   subcategory = "",
 ): boolean {
+  // Laser reports are shared with the Video Head in the same branch.
+  if (category.trim().toLowerCase() === "lighting" &&
+      subcategory.trim().toLowerCase() === "laser" &&
+      getUserRole() === "head" && getUserDepartment() === "video") return true;
   return canEditReportForDepartment(
     inventoryDepartmentFromRoute(category, subcategory),
   );

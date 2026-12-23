@@ -42,3 +42,12 @@ test('cached offline drafts do not retain manager rights after a branch or role 
  assert.equal(store.editable(draft,'user','viewer'),false);assert.equal(store.editable(draft,'user','technical_director'),true);assert.equal(store.editable(draft,'user','warehouse_manager'),true);
  const local={...draft,list:{...draft.list,list_type:'local_event'}};assert.equal(store.editable(local,'user','viewer'),true);assert.equal(store.editable(local,'user','project_manager'),false);
 });
+
+test('Video Head gains Laser reports only in own branch; other Lighting stays read-only',()=>{
+ const own=auth('head','dubai','dubai');
+ assert.equal(own.canEditReportForRoute('lighting','laser'),true);
+ assert.equal(own.canEditReportForRoute('lighting','lighting-fixtures'),false);
+ assert.equal(own.canEditInventory(),false);
+ assert.equal(auth('head','dubai','ksa').canEditReportForRoute('lighting','laser'),false);
+ assert.equal(auth('viewer','dubai','dubai').canEditReportForRoute('lighting','laser'),false);
+});
