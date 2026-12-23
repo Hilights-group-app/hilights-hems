@@ -3,8 +3,8 @@ import { refreshPendingReservations, usePendingReservations } from "@/lib/usePen
 import { reservationDateLabel } from "@/lib/reservationLabels";
 
 export function ReservationReadStatus({listId}:{listId?:string}={}){
-  const {loading,error}=usePendingReservations(listId);
-  if(!error)return loading ? <span className="text-[10px] text-gray-400">Checking reservations…</span> : null;
+  const {loading,error,checked}=usePendingReservations(listId);
+  if(!error)return loading&&!checked ? <span className="text-[10px] text-gray-400">Checking reservations…</span> : null;
   return <button type="button" className="rounded-lg bg-amber-50 px-2 py-1 text-[10px] text-amber-800"
     onClick={()=>void refreshPendingReservations(listId)}>{error} Tap to retry.</button>;
 }

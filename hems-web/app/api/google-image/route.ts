@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient as createServerSupabase } from "@/lib/supabase/server";
+import { requireInventoryPhotoEditor } from "@/lib/server/inventoryPhotoAccess";
 
 type ImageResult = { title: string; image: string; thumbnail: string };
 type SearchResult =
@@ -138,37 +138,9 @@ async function fetchImages(
   return { images };
 }
 
-async function requireInventoryEditor() {
-  const supabase = await createServerSupabase();
-
-  const {
-    data: { user },
-    error: authError,
-  } = await supabase.auth.getUser();
-
-  if (authError || !user) {
-    return { error: "Unauthorized", status: 401 as const };
-  }
-
-  const { data: profile, error: profileError } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", user.id)
-    .maybeSingle();
-
-  if (
-    profileError ||
-    !profile ||
-    profile.role !== "admin"
-  ) {
-    return { error: "Forbidden", status: 403 as const };
-  }
-
-  return { userId: user.id };
-}
 
 export async function GET(req: NextRequest) {
-  const guard = await requireInventoryEditor();
+  const guard = await requireInventoryPhotoEditor();
 
   if ("error" in guard) {
     return NextResponse.json(

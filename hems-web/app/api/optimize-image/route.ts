@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
-import { createClient as createServerSupabase } from "@/lib/supabase/server";
+import { requireInventoryPhotoEditor } from "@/lib/server/inventoryPhotoAccess";
 import { randomUUID } from "node:crypto";
 import { downloadPublicPdfPhoto, PdfPhotoDownloadError } from "@/lib/pdfPhotoDownload";
 import { isInventoryStoragePhoto } from "@/lib/inventoryImportPhotos";
@@ -20,19 +20,8 @@ export async function POST(req: NextRequest) {
   try {
     // This route writes with the service role, which bypasses Storage policies.
     // Authorize before reading the body, downloading or uploading an image.
-    const supabase = await createServerSupabase();
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
-    if (authError || !user) {
-      return failure("Sign in as Admin to save inventory photos.", 401);
-    }
-    const { data: profile, error: profileError } = await supabase
-      .from("profiles")
-      .select("role")
-      .eq("id", user.id)
-      .abortSignal(controller.signal)
-      .maybeSingle();
-    if (profileError) return failure("Admin permission could not be checked. Retry later.", 503);
-    if (profile?.role !== "admin") return failure("Only Admin can save inventory photos.", 403);
+    const access = await requireInventoryPhotoEditor();
+    if ("error" in access) return failure(access.error, access.status);
     if (req.headers.get("sec-fetch-site") === "cross-site") return failure("Invalid photo request origin.", 403);
     if (!/^application\/json(?:;|$)/i.test(req.headers.get("content-type") ?? "")) return failure("Send a JSON photo request.", 415);
     let imageUrl: string;
@@ -48,7 +37,7 @@ export async function POST(req: NextRequest) {
     if (input.length <= INVENTORY_PHOTO_MAX_BYTES && isInventoryStoragePhoto(imageUrl, process.env.NEXT_PUBLIC_SUPABASE_URL ?? "")) {
       return NextResponse.json({ url: imageUrl }, { headers: noCache });
     }
-    const filePath = `items/thumbs/${randomUUID()}.webp`;
+    const filePath = `items/${access.branch === "ksa" ? "ksa/" : ""}thumbs/${randomUUID()}.webp`;
 
     const { error } = await supabaseAdmin.storage
       .from("equipment-photos")

@@ -5,9 +5,9 @@ export function isInventoryStoragePhoto(value: unknown, projectUrl: string): val
   if (typeof value !== "string" || !projectUrl) return false;
   try {
     const url = new URL(value), project = new URL(projectUrl);
-    const folder = "/storage/v1/object/public/equipment-photos/items/thumbs/";
+    const folders = ["", "dubai/", "ksa/"].map(branch => `/storage/v1/object/public/equipment-photos/items/${branch}thumbs/`);
     return url.origin === project.origin && !url.username && !url.password && !url.search && !url.hash
-      && url.pathname.startsWith(folder) && url.pathname.length > folder.length;
+      && folders.some(folder => url.pathname.startsWith(folder) && url.pathname.length > folder.length);
   } catch { return false; }
 }
 

@@ -19,7 +19,7 @@ function store() {
   }, auth: { onAuthStateChange(cb) { authCallback = cb; } } };
   const code = stripTypeScriptTypes(fs.readFileSync(path.join(__dirname, '../lib/usePendingReservations.ts'), 'utf8'), { mode: 'strip' })
     .replace(/^import .*;\n/gm, '').replace(/\bexport /g, '');
-  const dependencies = { createClient: () => client, getUserId: () => owner, isOffline: () => offline,
+  const dependencies = { workspaceBranch:()=>"dubai", createClient: () => client, getUserId: () => owner, isOffline: () => offline,
     reservationIndex, reservationLabelIndex, window: win, document: doc, setTimeout: set, clearTimeout: id => timers.delete(id),
     Date: { now: () => now }, ACTIVE_EQUIPMENT_LIST_EVENT: 'hems:active-equipment-list-change', ACTIVE_EQUIPMENT_LIST_KEY: 'hems:active-equipment-list-id',
     localStorage: { getItem: () => '' } };
@@ -122,4 +122,11 @@ test('connection recovery rechecks every mounted context but none without consum
 test('explicit verified read refuses to use old stock during connection checking', async () => {
   const s = store(); s.respond(answer(5)); s.subscribeContext('event', () => {}); await flush(); s.connection(true);
   await assert.rejects(s.readVerifiedPendingReservations('event'), /verify reservations/); assert.equal(s.calls.length, 1);
+});
+
+test('background rechecks retain the display snapshot but still block unverified writes',async()=>{
+ const s=store();s.subscribeContext('',()=>{});await flush();assert.equal(s.state('').checked,true);
+ const pending=deferred();s.queue.push(pending.promise);const refresh=s.refreshPendingReservations('');
+ assert.equal(s.state('').checked,true);assert.equal(s.state('').ready,false);assert.equal(s.state('').loading,true);
+ pending.resolve(answer(5));await refresh;assert.equal(s.state('').ready,true);assert.equal(s.state('').checked,true);
 });

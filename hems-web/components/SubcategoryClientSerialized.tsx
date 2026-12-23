@@ -1664,6 +1664,7 @@ export default function SubcategoryClientSerialized({
             type="button"
             aria-label="Add item"
             onClick={() => setMobileAddOpen(true)}
+            data-hems-inventory-create
             className="fixed bottom-5 right-4 z-[90] flex h-14 w-14 items-center justify-center rounded-full bg-black text-[30px] font-light leading-none text-white shadow-xl active:scale-95 hems-wide:hidden"
           >
             +

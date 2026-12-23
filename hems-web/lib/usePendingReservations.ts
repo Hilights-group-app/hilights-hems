@@ -10,7 +10,7 @@ import { reservationIndex, type PendingReservation } from "@/lib/pendingReservat
 import { reservationLabelIndex, type ReservationLabel } from "@/lib/reservationLabels";
 
 type Snapshot = { owner: string; contextId: string; rows: PendingReservation[]; ready: boolean;
-  loading: boolean; error: string; period: { start: string | null; end: string | null } | null;
+  loading: boolean; checked?: boolean; error: string; period: { start: string | null; end: string | null } | null;
   labels: ReturnType<typeof reservationLabelIndex>; index: ReturnType<typeof reservationIndex> };
 const EMPTY: Snapshot = { owner:"",contextId:"",rows:[],ready:false,loading:true,error:"",period:null,labels:reservationLabelIndex([]),index:reservationIndex([]) };
 type Entry = { snapshot: Snapshot; version: number; lastRead: number; running: Promise<void> | null;
@@ -102,7 +102,7 @@ async function refreshContext(contextId?:string|null,automatic=false){
       if(isOffline()||!data||data.version!==1||!Array.isArray(data.rows))throw new Error("Invalid reservation response.");
       const rows=data.rows as PendingReservation[];
       const labels=reservationLabelIndex(Array.isArray(data.labels?.rows)?data.labels.rows as ReservationLabel[]:[],Array.isArray(data.labels?.hidden)?data.labels.hidden:[]);
-      entry.retries=0;entry.lastRead=Date.now();entry.snapshot={owner,contextId:id,rows,ready:true,loading:false,error:"",period:data.period,labels,index:reservationIndex(rows,data.planning)};emit(entry);
+      entry.retries=0;entry.lastRead=Date.now();entry.snapshot={owner,contextId:id,rows,ready:true,loading:false,checked:true,error:"",period:data.period,labels,index:reservationIndex(rows,data.planning)};emit(entry);
     }catch(failure:unknown){
       if(owner===entry.snapshot.owner&&version===entry.version){
         const retry=!isOffline()&&entry.listeners.size>0&&document.visibilityState==="visible"&&

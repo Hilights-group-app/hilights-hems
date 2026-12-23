@@ -151,17 +151,18 @@ test('image request body rejects malformed, huge, cancelled and non-HTTP image i
 class Reply extends Response{static json(value,options){return new Reply(JSON.stringify(value),{...options,headers:{'Content-Type':'application/json',...options?.headers}});}}
 function route(options={}){
  const queries=[],downloads=[],uploads=[],conversions=[];
- const userClient={auth:{getUser:async()=>({data:{user:options.noUser?null:{id:'admin'}},error:options.authError??null})},from(table){const q={table};queries.push(q);return{select(fields){q.fields=fields;return this;},eq(field,value){q.filter=[field,value];return this;},abortSignal(){return this;},maybeSingle:async()=>({data:{role:options.role??'admin'},error:options.profileError??null})};}};
+ const userClient={auth:{getUser:async()=>({data:{user:options.noUser?null:{id:'admin'}},error:options.authError??null})},from(table){const q={table};queries.push(q);return{select(fields){q.fields=fields;return this;},eq(field,value){q.filter=[field,value];return this;},abortSignal(){return this;},maybeSingle:async()=>({data:{role:options.role??'admin',branch_id:options.assignedBranch??'ksa'},error:options.profileError??null})};}};
  const admin={storage:{from(bucket){assert.equal(bucket,'equipment-photos');return{async upload(file,bytes,settings){uploads.push({file,bytes,settings});return{error:options.uploadError??null};},getPublicUrl(file){return{data:{publicUrl:project+'/storage/v1/object/public/equipment-photos/'+file}};}};}}};
  const download=async(...args)=>{downloads.push(args);if(options.downloadError)throw options.downloadError;return options.bytes??Buffer.alloc(20);};
  const optimize=async(...args)=>{conversions.push(args);if(options.optimizeError)throw options.optimizeError;return options.realSharp?real.optimizeInventoryPhoto(...args):Buffer.alloc(100);};
  const src=read('app/api/optimize-image/route.ts'),code=stripTypeScriptTypes(src,{mode:'strip'}).replace(/^import .*;\s*$/gm,'').replace(/\bexport (?=const|async function)/g,'');
- const post=new Function('NextResponse','createServerSupabase','supabaseAdmin','randomUUID','downloadPublicPdfPhoto','PdfPhotoDownloadError','isInventoryStoragePhoto','optimizeInventoryPhoto','readImportImageUrl','INVENTORY_PHOTO_MAX_BYTES','process',`${code};return POST;`)(Reply,async()=>userClient,admin,()=> 'fixed-uuid',download,PdfPhotoDownloadError,isInventoryStoragePhoto,optimize,real.readImportImageUrl,80*1024,{env:{NEXT_PUBLIC_SUPABASE_URL:project}});
+ const guard=require('./helpers/assistant-harness.cjs').loader({'@/lib/supabase/server':{createClient:async()=>userClient},'next/headers':{cookies:async()=>({get:()=>({value:options.branch??'dubai'})})}})('lib/server/inventoryPhotoAccess.ts').requireInventoryPhotoEditor;
+ const post=new Function('NextResponse','requireInventoryPhotoEditor','supabaseAdmin','randomUUID','downloadPublicPdfPhoto','PdfPhotoDownloadError','isInventoryStoragePhoto','optimizeInventoryPhoto','readImportImageUrl','INVENTORY_PHOTO_MAX_BYTES','process',`${code};return POST;`)(Reply,guard,admin,()=> 'fixed-uuid',download,PdfPhotoDownloadError,isInventoryStoragePhoto,optimize,real.readImportImageUrl,80*1024,{env:{NEXT_PUBLIC_SUPABASE_URL:project}});
  const run=(body={imageUrl:external},headers={})=>post(new Request('https://app.com/api/optimize-image',{method:'POST',headers:{'Content-Type':'application/json',...headers},body:typeof body==='string'?body:JSON.stringify(body)}));
  return{run,queries,downloads,uploads,conversions};
 }
 test('actual optimizer denies unauthenticated/non-Admin users before reading/downloading/uploading',async()=>{
- for(const [settings,status] of [[{noUser:true},401],[{role:'warehouse_manager'},403],[{role:'head'},403],[{role:'viewer'},403],[{profileError:{message:'db'}},503]]){const r=route(settings),reply=await r.run('bad JSON');assert.equal(reply.status,status);assert.equal(r.downloads.length,0);assert.equal(r.uploads.length,0);assert.ok(r.queries.every(q=>q.table==='profiles'&&q.fields==='role'));}
+ for(const [settings,status] of [[{noUser:true},401],[{role:'warehouse_manager'},403],[{role:'head'},403],[{role:'viewer'},403],[{profileError:{message:'db'}},503]]){const r=route(settings),reply=await r.run('bad JSON');assert.equal(reply.status,status);assert.equal(r.downloads.length,0);assert.equal(r.uploads.length,0);assert.ok(r.queries.every(q=>q.table==='profiles'&&q.fields==='role,branch_id'));}
 });
 test('actual optimizer denies cross-site/form requests and oversized bodies without any external action',async()=>{
  for(const [body,headers,status] of [[{imageUrl:external},{'sec-fetch-site':'cross-site'},403],[{imageUrl:external},{'Content-Type':'text/plain'},415],['x'.repeat(13000),{},400],[{imageUrl:'file:///secret'},{},400]]){const r=route(),reply=await r.run(body,headers);assert.equal(reply.status,status);assert.equal(r.downloads.length,0);assert.equal(r.uploads.length,0);}
@@ -179,5 +180,10 @@ test('actual optimizer reports 403 from the supplier without bypass/retry and ne
 test('real optimizer route stores only the compressed bytes, preserving the Admin gate and response contract',async()=>{
  const png=await sharp({create:{width:1200,height:600,channels:4,background:{r:30,g:70,b:200,alpha:1}}}).png().toBuffer();const r=route({bytes:png,realSharp:true}),reply=await r.run();assert.equal(reply.status,200);
  const meta=await sharp(r.uploads[0].bytes).metadata();assert.equal(meta.width,260);assert.equal(meta.height,130);assert.equal(meta.format,'webp');assert.ok(r.uploads[0].bytes.length<=80*1024);
- const src=read('app/api/optimize-image/route.ts');assert.match(src,/profile\?\.role !== "admin"/);assert.doesNotMatch(src,/\.from\("(?:items|units|matrix_models|matrix_rows)"\)/);assert.doesNotMatch(src,/\.remove\(|upsert: true/);
+ const src=read('app/api/optimize-image/route.ts');assert.match(src,/requireInventoryPhotoEditor/);assert.doesNotMatch(src,/\.from\("(?:items|units|matrix_models|matrix_rows)"\)/);assert.doesNotMatch(src,/\.remove\(|upsert: true/);
+});
+
+test('KSA Technical Director can save into the KSA photo namespace but is denied in UAE',async()=>{
+ const allowed=route({role:'technical_director',branch:'ksa'});assert.equal((await allowed.run()).status,200);assert.match(allowed.uploads[0].file,/^items\/ksa\/thumbs\//);
+ const denied=route({role:'technical_director',branch:'dubai'});assert.equal((await denied.run()).status,403);assert.equal(denied.uploads.length,0);assert.equal(denied.downloads.length,0);
 });
