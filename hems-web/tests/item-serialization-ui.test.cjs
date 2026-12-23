@@ -5,7 +5,7 @@ function setup({confirmed=true,offline=false,failure=null,disabled=false,seriali
  const calls=[],confirmations=[],slots=[];let cursor=0,saved=0,invalidated=0;
  const react={useRef(value){const n=cursor++;return slots[n]??=( {current:value} );},useState(value){const n=cursor++;if(!(n in slots))slots[n]=value;return[slots[n],next=>{slots[n]=typeof next==='function'?next(slots[n]):next;}];}};
  const jsx=(type,props)=>({type,props});
- const imports={react,'react/jsx-runtime':{jsx,jsxs:jsx},'@/lib/supabase/client':{createClient:()=>({rpc:async(name,args)=>{calls.push({name,args});return{error:failure};}})},
+ const imports={'@/lib/authStore':{isAdmin:()=>true},react,'react/jsx-runtime':{jsx,jsxs:jsx},'@/lib/supabase/client':{createClient:()=>({rpc:async(name,args)=>{calls.push({name,args});return{error:failure};}})},
    '@/lib/offline':{isOffline:()=>offline},'@/lib/itemSerialization':{serializationChanged:()=>invalidated++}};
  const module={exports:{}};
  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2020}}).outputText,

@@ -1,4 +1,7 @@
 "use client";
+import headerStyles from "./LightingInventoryHeader.module.css";
+import { lightingInventoryView } from "@/lib/lightingInventoryView";
+import formStyles from "./LightingAddForm.module.css";
 import InventoryStockCard from "@/components/InventoryStockCard";
 
 import { uploadEquipmentPhoto as uploadPhoto } from "@/lib/imageUploads";
@@ -31,7 +34,7 @@ import {
   canManageEquipmentLists,
   getUserId,
 } from "@/lib/authStore";
-import { Trash2, ChevronDown } from "lucide-react";
+import { Trash2, ChevronDown, Tag, ListFilter, ArrowDownAZ, RotateCcw, PackageCheck } from "lucide-react";
 import EquipmentListUnitPicker from "@/components/EquipmentListUnitPicker";
 import OnlineImageSearchPanel from "@/components/OnlineImageSearchPanel";
 import {
@@ -357,6 +360,11 @@ export default function SubcategoryClientLighting({
   const [err, setErr] = useState<string | null>(null);
 
   const [subId, setSubId] = useState<string | null>(null);
+  const [filterBrand, setFilterBrand] = useState("");
+  const [filterStatus, setFilterStatus] = useState<"" | "available" | "maintenance">("");
+  const [filterType, setFilterType] = useState("");
+  const [sortBy, setSortBy] = useState<"type" | "brand">("type");
+  const [filterTarget, setFilterTarget] = useState<HTMLElement | null>(null);
   const [items, setItems] = useState<ItemRow[]>([]);
   const [statsByItem, setStatsByItem] = useState<Record<string, ItemStats>>({});
   const [allocationsByItem, setAllocationsByItem] = useState<
@@ -423,22 +431,24 @@ export default function SubcategoryClientLighting({
     [editable, fixtureType, fixtureName, qty],
   );
 
-  const groupedItems = useMemo(() => {
-    return FIXTURE_TYPES.map((type) => ({
-      type,
-      items: sortItemsByBrand(items.filter((it) => it.fixture_type === type)),
-    })).filter((group) => group.items.length > 0);
-  }, [items]);
+  function fixtureStats(it: ItemRow) {
+    const stats = withReservedStats(statsByItem[it.id] || {
+      total: 0,
+      available: 0,
+      inUse: 0,
+      maintenance: 0,
+      inKsa: 0,
+    }, isQuantityItem(it) ? reservations.index.quantity("matrix_model", it.id) : reservations.index.parent("unit",it.id));
+    stats.available = isQuantityItem(it) ? reservations.index.available("matrix_model", it.id, stats.available)
+      : Math.max(0,stats.available + reservations.index.parentAdjustment("unit",it.id));
+    return stats;
+  }
 
-  const uncategorizedItems = useMemo(() => {
-    return sortItemsByBrand(
-      items.filter(
-        (it) =>
-          !it.fixture_type ||
-          !FIXTURE_TYPES.includes(it.fixture_type as FixtureType),
-      ),
-    );
-  }, [items]);
+  const inventoryView = useMemo(() => lightingInventoryView(items,
+    { brand: filterBrand, type: filterType, sort: sortBy, status: filterStatus }, FIXTURE_TYPES, fixtureStats),
+    [items, filterBrand, filterType, sortBy, filterStatus, statsByItem, reservations.index]);
+  const groupedItems = inventoryView.groups;
+  const uncategorizedItems = inventoryView.other;
 
   const navigableItems = useMemo(
     () => [
@@ -740,6 +750,7 @@ export default function SubcategoryClientLighting({
 
   useEffect(() => {
     function syncSidebarTarget() {
+      setFilterTarget(document.getElementById("lighting-inventory-filters"));
       const nextTarget = document.getElementById("right-sidebar-actions");
       setSidebarTarget((current) =>
         current === nextTarget ? current : nextTarget,
@@ -1359,15 +1370,7 @@ export default function SubcategoryClientLighting({
   }
 
   function renderFixtureRow(it: ItemRow, isLast: boolean) {
-    const stats = withReservedStats(statsByItem[it.id] || {
-      total: 0,
-      available: 0,
-      inUse: 0,
-      maintenance: 0,
-      inKsa: 0,
-    }, isQuantityItem(it) ? reservations.index.quantity("matrix_model", it.id) : reservations.index.parent("unit",it.id));
-    stats.available = isQuantityItem(it) ? reservations.index.available("matrix_model", it.id, stats.available)
-      : Math.max(0,stats.available + reservations.index.parentAdjustment("unit",it.id));
+    const stats = fixtureStats(it);
     const allocations = allocationsByItem[it.id] || [];
     const allocatedQuantity = allocations.reduce(
       (total, allocation) =>
@@ -1590,18 +1593,16 @@ export default function SubcategoryClientLighting({
   }
 
   const addFixturePanel = editable ? (
-    <div className="bg-white border border-gray-200 rounded-2xl p-4 hems-wide:p-5 shadow-sm">
+    <div className={formStyles.panel}>
       <div className="mb-4">
         <h1 className="text-[13px] font-semibold leading-tight text-gray-900">
           Add Fixtures
         </h1>
-        <p className="mt-1 text-[10px] text-gray-500">
-          Select type, brand, model, quantity and optional photo.
-        </p>
       </div>
 
-      <SerializedSwitch checked={serialized} disabled={adding} onChange={setSerialized} />
-      <div className="add-fixture-grid grid grid-cols-1 gap-2 md:grid-cols-[210px_1fr_1fr_76px_116px_76px] md:items-center">
+      <SerializedSwitch compact checked={serialized} disabled={adding} onChange={setSerialized} />
+      <div className={`add-fixture-grid ${formStyles.fields}`}>
+        <label className={formStyles.field}>Fixture type
         <select
           value={fixtureType}
           onChange={(e) => setFixtureType(e.target.value)}
@@ -1614,7 +1615,9 @@ export default function SubcategoryClientLighting({
             </option>
           ))}
         </select>
+        </label>
 
+        <label className={`${formStyles.field} ${formStyles.half}`}>Brand
         <input
           value={brand}
           onChange={(e) => {
@@ -1622,10 +1625,12 @@ export default function SubcategoryClientLighting({
             if (!imageSearch)
               setImageSearch(`${e.target.value} ${model}`.trim());
           }}
-          placeholder="Brand (e.g. Ayrton)"
+          placeholder="e.g. Ayrton"
           className="h-11 w-full rounded-2xl border border-gray-300 bg-white px-4 text-[12px] text-gray-900 shadow-sm outline-none transition focus:border-black focus:ring-1 focus:ring-black"
         />
 
+        </label>
+        <label className={`${formStyles.field} ${formStyles.half}`}>Model
         <input
           value={model}
           onChange={(e) => {
@@ -1633,23 +1638,25 @@ export default function SubcategoryClientLighting({
             if (!imageSearch)
               setImageSearch(`${brand} ${e.target.value}`.trim());
           }}
-          placeholder="Model (e.g. Cobra)"
+          placeholder="e.g. Cobra"
           className="h-11 w-full rounded-2xl border border-gray-300 bg-white px-4 text-[12px] text-gray-900 shadow-sm outline-none transition focus:border-black focus:ring-1 focus:ring-black"
         />
 
+        </label>
         <label className="block text-[10px] font-semibold text-gray-600 md:col-span-full">
           Description <span className="font-normal text-gray-400">(optional)</span>
           <textarea
             value={description}
             onChange={(event) => setDescription(event.target.value)}
-            rows={3}
-            placeholder={"One detail per line\ne.g. 6 x Socapex out\n2 x 32A 3ph out"}
+            rows={2}
+            placeholder="Optional details"
             className="mt-1 min-h-20 w-full resize-y rounded-2xl border border-gray-300 bg-white px-4 py-3 text-[11px] font-normal leading-5 text-gray-900 shadow-sm outline-none transition placeholder:text-gray-400 focus:border-black focus:ring-1 focus:ring-black"
           />
         </label>
 
-        <InventoryPackingField value={pcsPerBox} onChange={setPcsPerBox} disabled={adding} />
+        <div className={`${formStyles.packing} ${formStyles.half}`}><InventoryPackingField value={pcsPerBox} onChange={setPcsPerBox} disabled={adding} /></div>
 
+        <label className={`${formStyles.field} ${formStyles.half}`}>Qty
         <input
           value={qty}
           onChange={(e) => setQty(Math.max(1, Number(e.target.value) || 1))}
@@ -1658,6 +1665,7 @@ export default function SubcategoryClientLighting({
           className="h-11 w-full rounded-2xl border border-gray-300 bg-white px-4 text-[12px] text-gray-900 shadow-sm outline-none transition focus:border-black focus:ring-1 focus:ring-black"
         />
 
+        </label>
         <input
           ref={fileRef}
           type="file"
@@ -1709,9 +1717,9 @@ export default function SubcategoryClientLighting({
         <button
           onClick={onAdd}
           disabled={!canAdd || adding}
-          className="h-11 w-full rounded-2xl border border-black bg-black px-4 text-[12px] font-medium text-white shadow-sm transition hover:opacity-90 disabled:opacity-40"
+          className={formStyles.submit}
         >
-          {adding ? "Adding…" : "+ Add"}
+          {adding ? "Adding…" : "+ Add fixture"}
         </button>
       </div>
 
@@ -1982,6 +1990,40 @@ export default function SubcategoryClientLighting({
 
   return (
     <div className="w-full space-y-3">
+      {filterTarget ? createPortal(
+        <div className={headerStyles.filters}>
+          <label className={`${headerStyles.filter} ${filterBrand ? headerStyles.active : ""}`} title={`Brand: ${filterBrand || "All brands"}`}>
+            <Tag size={14} aria-hidden="true" />
+            <select aria-label="Filter by brand" value={filterBrand} onChange={event => setFilterBrand(event.target.value)}>
+              <option value="">All brands</option>
+              {inventoryView.brands.map(value => <option key={value} value={value}>{value}</option>)}
+            </select>
+          </label>
+          <label className={`${headerStyles.filter} ${filterType ? headerStyles.active : ""}`} title={`Type: ${filterType || "All types"}`}>
+            <ListFilter size={14} aria-hidden="true" />
+            <select aria-label="Filter by type" value={filterType} onChange={event => setFilterType(event.target.value)}>
+              <option value="">All types</option>
+              {FIXTURE_TYPES.map(value => <option key={value} value={value}>{value}</option>)}
+              <option value="other">Other fixtures</option>
+            </select>
+          </label>
+          <label className={`${headerStyles.filter} ${filterStatus ? headerStyles.active : ""}`} title={`Stock: ${filterStatus || "All statuses"}`}>
+            <PackageCheck size={14} aria-hidden="true" />
+            <select aria-label="Filter stock status" value={filterStatus} onChange={event => setFilterStatus(event.target.value as "" | "available" | "maintenance")}>
+              <option value="">All statuses</option>
+              <option value="available">Available</option>
+              <option value="maintenance">Maintenance</option>
+            </select>
+          </label>
+          <label className={`${headerStyles.filter} ${sortBy === "brand" ? headerStyles.active : ""}`} title={`Sort by: ${sortBy === "brand" ? "Brand (A–Z)" : "Type"}`}>
+            <ArrowDownAZ size={14} aria-hidden="true" />
+            <select aria-label="Sort fixtures by" value={sortBy} onChange={event => setSortBy(event.target.value as "type" | "brand")}>
+              <option value="type">Type</option><option value="brand">Brand (A–Z)</option>
+            </select>
+          </label>
+          {filterBrand || filterType || filterStatus || sortBy !== "type" ? <button type="button" className={headerStyles.reset} title="Reset filters" aria-label="Reset filters"
+            onClick={() => { setFilterBrand(""); setFilterType(""); setFilterStatus(""); setSortBy("type"); }}><RotateCcw size={13} aria-hidden="true" /></button> : null}
+        </div>, filterTarget) : null}
       <ReservationReadStatus />
       <input
         ref={listPhotoFileRef}
@@ -2192,7 +2234,7 @@ export default function SubcategoryClientLighting({
 
       {sidebarTarget
         ? createPortal(
-            <div className="[&_.add-fixture-grid]:!grid-cols-1 [&_.fixture-image-grid]:!grid-cols-2 [&>div]:rounded-xl [&>div]:p-3">
+            <div className="[&_.fixture-image-grid]:!grid-cols-2 [&>div]:rounded-xl [&>div]:p-3">
               {editFixturePanel}
               {selectedPhotoSearchPanel}
               {!selectedFixtureId ? addFixturePanel : null}
@@ -2201,6 +2243,9 @@ export default function SubcategoryClientLighting({
           )
         : null}
 
+      {inventoryView.count === 0 ? <div role="status" className={headerStyles.empty}>
+        {items.length ? "No fixtures match these filters." : "No lighting fixtures yet."}
+      </div> : null}
       {groupedItems.map((group) => (
         <div
           key={group.type}

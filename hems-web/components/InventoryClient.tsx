@@ -1,4 +1,5 @@
 "use client";
+import SubcategoryHeader from "@/components/SubcategoryHeader";
 
 import InventoryRouteLoading from "@/components/InventoryRouteLoading";
 import { useInventoryBranch } from "@/lib/inventoryBranch";
@@ -90,7 +91,7 @@ export default function InventoryClient() {
   return (
     <div className="min-h-screen bg-gray-50 p-3">
       <div className="mx-auto w-full space-y-3">
-        <h1 className="px-1 text-base font-bold text-gray-900">Inventory · {branch === "ksa" ? "KSA" : "Dubai"}</h1>
+        <SubcategoryHeader title={`Inventory · ${branch === "ksa" ? "KSA" : "Dubai"}`} />
         {categories.map((cat) => (
           <div
             key={cat.id}

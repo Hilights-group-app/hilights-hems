@@ -236,7 +236,7 @@ html[data-hems-layout="compact"] {
 }
 [data-hems-block-header] h2,
 [data-hems-block-header] > button:not([draggable]) {
-  font-size: 13px;
+  font-size: 12px;
   line-height: 1.4;
   font-weight: 600;
   color: #374151;
@@ -260,7 +260,7 @@ html[data-hems-layout="compact"] {
 html:not([data-hems-layout="compact"]) {
   [data-hems-block-header] { min-height: 48px; }
   [data-hems-block-header] h2,
-  [data-hems-block-header] > button:not([draggable]) { font-size: 15px; }
+  [data-hems-block-header] > button:not([draggable]) { font-size: 13px; }
 
 }
 /* Keep the inventory scrollport flush with the bar above it. Scope to pages

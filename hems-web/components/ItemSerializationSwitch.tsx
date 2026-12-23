@@ -6,10 +6,10 @@ import { isAdmin } from "@/lib/authStore";
 import { isOffline } from "@/lib/offline";
 import { serializationChanged, type SwitchableItem } from "@/lib/itemSerialization";
 
-export function SerializedSwitch({ checked, disabled, onChange }: {
-  checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void;
+export function SerializedSwitch({ checked, disabled, onChange, compact = false }: {
+  checked: boolean; disabled?: boolean; compact?: boolean; onChange: (checked: boolean) => void;
 }) {
-  return <div className="my-2 rounded-xl border border-gray-200 bg-gray-50 p-3">
+  return <div className={compact ? "mb-4 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5" : "my-2 rounded-xl border border-gray-200 bg-gray-50 p-3"}>
     <div className="flex items-center justify-between gap-3">
       <span className="text-[11px] font-semibold text-gray-900">Serialized</span>
       <button type="button" role="switch" aria-label="Serialized" aria-checked={checked} disabled={disabled}
@@ -17,7 +17,7 @@ export function SerializedSwitch({ checked, disabled, onChange }: {
         <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${checked ? "left-[22px]" : "left-0.5"}`} />
       </button>
     </div>
-    <p className="mt-1 text-[10px] leading-4 text-gray-500">{checked ? "Individual serials and a report page." : "Quantity only. No serials or report page."}</p>
+    {!compact && <p className="mt-1 text-[10px] leading-4 text-gray-500">{checked ? "Individual serials and a report page." : "Quantity only. No serials or report page."}</p>}
   </div>;
 }
 

@@ -1,33 +1,16 @@
 import { ReactNode } from "react";
+import styles from "./LightingInventoryHeader.module.css";
 
-export default function SubcategoryHeader({
-  title,
-  right,
-}: {
+export default function SubcategoryHeader({ title, right, filterSlotId }: {
   title: string;
   right?: ReactNode;
+  filterSlotId?: string;
 }) {
-  return (
-    <div className="bg-white border border-gray-200 rounded-2xl p-6">
-      <div className="flex justify-between items-start gap-4">
-        <div className="flex items-center gap-3 min-w-0">
-          <div
-            style={{
-              width: "8px",
-              height: "8px",
-              borderRadius: "9999px",
-              backgroundColor: "#ef4444",
-              flexShrink: 0,
-            }}
-          />
-
-          <h1 className="text-lg sm:text-xl font-bold text-gray-900 truncate">
-  {title}
-</h1>
-        </div>
-
-        {right ? <div className="flex gap-2 shrink-0">{right}</div> : null}
-      </div>
+  return <header className={styles.header}>
+    <div className={styles.top}>
+      <h1 className={styles.title} title={title}>{title}</h1>
+      {filterSlotId ? <div id={filterSlotId} className={styles.filterSlot} /> : null}
+      {right ? <div className={styles.actions}>{right}</div> : null}
     </div>
-  );
+  </header>;
 }
