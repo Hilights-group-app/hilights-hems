@@ -25,8 +25,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
-import { canEditInventory } from "@/lib/authStore";
-import { Trash2 } from "lucide-react";
+import { useMatrixManualOrder } from "@/lib/useMatrixManualOrder";
+import { moveProjectorBlock as moveBlock } from "@/lib/projectorBlockOrder";
+import { canEditInventory, canReorderInventory } from "@/lib/authStore";
+import { Trash2, GripVertical } from "lucide-react";
 import EquipmentListAddUnitsAction from "@/components/EquipmentListAddUnitsAction";
 import MaintenanceRepairBadge from "@/components/MaintenanceRepairBadge";
 import OnlineImageSearchPanel from "@/components/OnlineImageSearchPanel";
@@ -117,7 +119,7 @@ function sortItemsByBrand(items: ItemRow[]) {
   });
 }
 
-function groupItemsByBlock(items: ItemRow[]) {
+function groupItemsByBlock(items: ItemRow[], blockOrder: string[] = []) {
   const groups = new Map<string, ItemRow[]>();
 
   for (const item of items) {
@@ -128,8 +130,9 @@ function groupItemsByBlock(items: ItemRow[]) {
     else groups.set(block, [item]);
   }
 
+  const rank = (name: string) => blockOrder.includes(name) ? blockOrder.indexOf(name) : blockOrder.length;
   return Array.from(groups.entries())
-    .sort(([a], [b]) =>
+    .sort(([a], [b]) => rank(a) - rank(b) ||
       a.localeCompare(b, undefined, { sensitivity: "base", numeric: true }),
     )
     .map(([block, groupItems]) => ({
@@ -255,6 +258,11 @@ export default function SubcategoryClientSerialized({
   const fileRef = useRef<HTMLInputElement | null>(null);
   const listPhotoFileRef = useRef<HTMLInputElement | null>(null);
   const editable = canEditInventory();
+  const reorderable = canReorderInventory();
+  const [desktopDrag, setDesktopDrag] = useState(false);
+  const [dragBlock, setDragBlock] = useState<string | null>(null);
+  const [dropBlock, setDropBlock] = useState<{ block: string; position: "before" | "after" } | null>(null);
+  const blockDragRef = useRef<string | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
@@ -315,7 +323,34 @@ export default function SubcategoryClientSerialized({
     [editable, itemName, qty],
   );
 
-  const blockGroups = useMemo(() => groupItemsByBlock(items), [items]);
+  const { blockOrder, itemOrderByBlock, ready: orderReady, saving: orderSaving,
+    syncError: orderError, saveManualOrder, retryManualOrder } = useMatrixManualOrder(
+      category, subId, reorderable, false);
+  const canDragBlocks = reorderable && desktopDrag && orderReady;
+  const blockGroups = useMemo(() => groupItemsByBlock(items, blockOrder), [items, blockOrder]);
+
+  useEffect(() => {
+    const media = window.matchMedia("(min-width: 768px) and (hover: hover) and (pointer: fine)");
+    const sync = () => { setDesktopDrag(media.matches); if (!media.matches) clearBlockDrag(); };
+    sync();
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, []);
+
+  function clearBlockDrag() {
+    blockDragRef.current = null;
+    setDragBlock(null);
+    setDropBlock(null);
+  }
+
+  function saveBlockMove(source: string, target: string, position: "before" | "after") {
+    if (!canDragBlocks || !canReorderInventory()) return;
+    const current = blockGroups.map(group => group.block);
+    const next = moveBlock(current, source, target, position);
+    if (next.some((name, index) => name !== current[index])) void saveManualOrder(next, itemOrderByBlock);
+    clearBlockDrag();
+  }
+
   const navigableItems = useMemo(
     () => blockGroups.flatMap((group) => group.items),
     [blockGroups],
@@ -1599,6 +1634,10 @@ export default function SubcategoryClientSerialized({
   return (
     <div className="w-full space-y-3">
       <ReservationReadStatus />
+      {orderError ? <div role="alert" className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+        {orderError}<button type="button" onClick={retryManualOrder} className="underline">Retry</button>
+      </div> : null}
+      {orderSaving ? <p role="status" className="text-[10px] text-gray-500">Saving block order…</p> : null}
       <input
         ref={fileRef}
         type="file"
@@ -1721,15 +1760,47 @@ export default function SubcategoryClientSerialized({
         </div>
       ) : (
         blockGroups.map((group) => (
-          <div
-            key={group.block}
-            className="bg-white border border-gray-200 rounded-2xl p-6"
-          >
+          <div key={group.block} data-serialized-block={group.block}
+            onDragOver={event => {
+              if (!canDragBlocks || !blockDragRef.current || blockDragRef.current === group.block) return;
+              event.preventDefault();
+              event.dataTransfer.dropEffect = "move";
+              const box = event.currentTarget.getBoundingClientRect();
+              const position = event.clientY < box.top + box.height / 2 ? "before" : "after";
+              setDropBlock(current => current?.block === group.block && current.position === position ? current : { block: group.block, position });
+            }}
+            onDrop={event => {
+              const source = blockDragRef.current;
+              if (!canDragBlocks || !source) return;
+              event.preventDefault(); event.stopPropagation();
+              const box = event.currentTarget.getBoundingClientRect();
+              saveBlockMove(source, group.block, event.clientY < box.top + box.height / 2 ? "before" : "after");
+            }}
+            className={`relative rounded-2xl border border-gray-200 bg-white p-6 ${dragBlock === group.block ? "opacity-50" : ""}`}>
+            {dropBlock?.block === group.block ? <div aria-hidden="true" className={`pointer-events-none absolute inset-x-3 z-40 h-0.5 rounded-full bg-red-500 ${dropBlock.position === "before" ? "top-0" : "bottom-0"}`} /> : null}
             <div data-hems-block-header style={{ "--hems-block-padding": "1.5rem" } as React.CSSProperties} className="mb-3 flex items-center gap-2 border-b border-gray-100 pb-2">
               <span className="h-1.5 w-1.5 rounded-full bg-red-500" />
-              <h2 className="text-[8px] font-semibold uppercase tracking-wide text-gray-500">
+              <h2 className="min-w-0 flex-1 text-[8px] font-semibold uppercase tracking-wide text-gray-500">
                 {group.block}
               </h2>
+              {canDragBlocks ? <button type="button" draggable aria-label={`Move ${group.block} block`}
+                title="Drag to reorder blocks. Use Up/Down arrows to move."
+                onDragStart={event => {
+                  if (!canDragBlocks || !canReorderInventory()) { event.preventDefault(); return; }
+                  event.stopPropagation(); blockDragRef.current = group.block; setDragBlock(group.block);
+                  event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", group.block);
+                }} onDragEnd={clearBlockDrag}
+                onKeyDown={event => {
+                  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+                  event.preventDefault();
+                  const index = blockGroups.findIndex(value => value.block === group.block);
+                  const previous = event.key === "ArrowUp";
+                  const target = blockGroups[index + (previous ? -1 : 1)];
+                  if (target) saveBlockMove(group.block, target.block, previous ? "before" : "after");
+                }}
+                className="flex h-7 w-7 shrink-0 cursor-grab items-center justify-center rounded-md text-gray-400 hover:bg-gray-100 hover:text-gray-700 active:cursor-grabbing focus-visible:outline-2 focus-visible:outline-red-600">
+                <GripVertical size={15} aria-hidden="true" />
+              </button> : null}
             </div>
 
             {group.items.map((it, index) =>
