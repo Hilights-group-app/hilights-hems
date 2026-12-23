@@ -18,8 +18,10 @@ import { useRouter } from "next/navigation";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { createClient } from "@/lib/supabase/client";
-import { canEditInventory } from "@/lib/authStore";
-import { Trash2 } from "lucide-react";
+import { useMatrixManualOrder } from "@/lib/useMatrixManualOrder";
+import { groupProjectors, moveProjectorBlock } from "@/lib/projectorBlockOrder";
+import { canEditInventory, canReorderInventory } from "@/lib/authStore";
+import { Trash2, GripVertical } from "lucide-react";
 import EquipmentListAddUnitsAction from "@/components/EquipmentListAddUnitsAction";
 import MaintenanceRepairBadge from "@/components/MaintenanceRepairBadge";
 import OnlineImageSearchPanel from "@/components/OnlineImageSearchPanel";
@@ -159,6 +161,11 @@ export default function SubcategoryClientProjectors({
   const supabase = createClient();
   const reservations = usePendingReservations();
   const editable = canEditInventory();
+  const reorderable = canReorderInventory();
+  const [desktopDrag, setDesktopDrag] = useState(false);
+  const [dragBlock, setDragBlock] = useState<string | null>(null);
+  const [dropBlock, setDropBlock] = useState<{ block: string; position: "before" | "after" } | null>(null);
+  const blockDragRef = useRef<string | null>(null);
 
   const [resolvedSubcategoryId, setResolvedSubcategoryId] = useState<
     string | null
@@ -200,26 +207,33 @@ export default function SubcategoryClientProjectors({
   const [mobileMenuItemId, setMobileMenuItemId] = useState<string | null>(null);
   const [mobileAddOpen, setMobileAddOpen] = useState(false);
 
-  const projectorGroups = useMemo(() => {
-    const groups = new Map<string, DbItem[]>();
+  const { blockOrder, itemOrderByBlock, ready: orderReady, saving: orderSaving,
+    syncError: orderError, saveManualOrder, retryManualOrder } = useMatrixManualOrder(
+      category, resolvedSubcategoryId, reorderable, false);
+  const canDragBlocks = reorderable && desktopDrag && orderReady;
+  const projectorGroups = useMemo(() => groupProjectors(items, blockOrder), [items, blockOrder]);
 
-    for (const item of items) {
-      const block = item.fixture_type?.trim() || "Unassigned";
-      const current = groups.get(block);
+  useEffect(() => {
+    const media = window.matchMedia("(min-width: 768px) and (hover: hover) and (pointer: fine)");
+    const sync = () => { setDesktopDrag(media.matches); if (!media.matches) clearBlockDrag(); };
+    sync();
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, []);
 
-      if (current) current.push(item);
-      else groups.set(block, [item]);
-    }
+  function clearBlockDrag() {
+    blockDragRef.current = null;
+    setDragBlock(null);
+    setDropBlock(null);
+  }
 
-    return Array.from(groups.entries())
-      .sort(([a], [b]) =>
-        a.localeCompare(b, undefined, { sensitivity: "base", numeric: true }),
-      )
-      .map(([block, groupItems]) => ({
-        block,
-        items: sortProjectorsByBrand(groupItems),
-      }));
-  }, [items]);
+  function saveBlockMove(source: string, target: string, position: "before" | "after") {
+    if (!canDragBlocks || !canReorderInventory()) return;
+    const current = projectorGroups.map(group => group.block);
+    const next = moveProjectorBlock(current, source, target, position);
+    if (next.some((name, index) => name !== current[index])) void saveManualOrder(next, itemOrderByBlock);
+    clearBlockDrag();
+  }
 
   const displayItems = useMemo(
     () => projectorGroups.flatMap((group) => group.items),
@@ -1324,6 +1338,10 @@ export default function SubcategoryClientProjectors({
   return (
     <div className="w-full mx-auto space-y-3">
       <ReservationReadStatus />
+      {orderError ? <div role="alert" className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+        {orderError}<button type="button" onClick={retryManualOrder} className="underline">Retry</button>
+      </div> : null}
+      {orderSaving ? <p role="status" className="text-[10px] text-gray-500">Saving block order…</p> : null}
       <input
         ref={listPhotoRef}
         type="file"
@@ -1706,10 +1724,45 @@ export default function SubcategoryClientProjectors({
         </div>
       ) : (
         projectorGroups.map((group) => (
-        <div key={group.block} className="rounded-2xl border border-gray-200 bg-white p-4 hems-wide:p-6">
+        <div key={group.block} data-projector-block={group.block}
+          onDragOver={event => {
+            if (!canDragBlocks || !blockDragRef.current || blockDragRef.current === group.block) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = "move";
+            const box = event.currentTarget.getBoundingClientRect();
+            const position = event.clientY < box.top + box.height / 2 ? "before" : "after";
+            setDropBlock(current => current?.block === group.block && current.position === position ? current : { block: group.block, position });
+          }}
+          onDrop={event => {
+            const source = blockDragRef.current;
+            if (!canDragBlocks || !source) return;
+            event.preventDefault(); event.stopPropagation();
+            const box = event.currentTarget.getBoundingClientRect();
+            saveBlockMove(source, group.block, event.clientY < box.top + box.height / 2 ? "before" : "after");
+          }}
+          className={`relative rounded-2xl border border-gray-200 bg-white p-4 hems-wide:p-6 ${dragBlock === group.block ? "opacity-50" : ""}`}>
+          {dropBlock?.block === group.block ? <div aria-hidden="true" className={`pointer-events-none absolute inset-x-3 z-40 h-0.5 rounded-full bg-red-500 ${dropBlock.position === "before" ? "top-0" : "bottom-0"}`} /> : null}
           <div data-hems-block-header data-hems-padded-block="projectors" className="mb-3 flex items-center gap-2 border-b border-gray-100 pb-2">
             <span className="h-1.5 w-1.5 rounded-full bg-red-500" />
-            <h2>{group.block}</h2>
+            <h2 className="min-w-0 flex-1">{group.block}</h2>
+            {canDragBlocks ? <button type="button" draggable aria-label={`Move ${group.block} block`}
+              title="Drag to reorder blocks. Use Up/Down arrows to move."
+              onDragStart={event => {
+                if (!canDragBlocks || !canReorderInventory()) { event.preventDefault(); return; }
+                event.stopPropagation(); blockDragRef.current = group.block; setDragBlock(group.block);
+                event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", group.block);
+              }} onDragEnd={clearBlockDrag}
+              onKeyDown={event => {
+                if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+                event.preventDefault();
+                const index = projectorGroups.findIndex(value => value.block === group.block);
+                const previous = event.key === "ArrowUp";
+                const target = projectorGroups[index + (previous ? -1 : 1)];
+                if (target) saveBlockMove(group.block, target.block, previous ? "before" : "after");
+              }}
+              className="flex h-7 w-7 shrink-0 cursor-grab items-center justify-center rounded-md text-gray-400 hover:bg-gray-100 hover:text-gray-700 active:cursor-grabbing focus-visible:outline-2 focus-visible:outline-red-600">
+              <GripVertical size={15} aria-hidden="true" />
+            </button> : null}
           </div>
           {group.items.map((it, index) => {
             const st = withReservedStats(stats[it.id] ?? {
@@ -1809,7 +1862,12 @@ function ProjectorItemRow({
       <div
         data-projector-item-id={item.id}
         data-projector-item-row="true"
-        className={`relative flex flex-col gap-3 rounded-xl transition hems-wide:flex-row hems-wide:items-start hems-wide:justify-between ${
+        onClick={event => {
+          if (event.defaultPrevented || (event.target as Element).closest("button,a,input,select,textarea,[role='link'],[role='button']")) return;
+          if (getAppLayout() !== "compact") void onSelect();
+          else router.push(detailsHref);
+        }}
+        className={`relative flex cursor-pointer flex-col gap-3 rounded-xl transition hems-wide:flex-row hems-wide:items-start hems-wide:justify-between ${
           selected ? "bg-gray-50 ring-2 ring-black" : "hover:bg-gray-50"
         }`}
       >
@@ -1824,7 +1882,7 @@ function ProjectorItemRow({
                 router.push(detailsHref);
               }
             }}
-            className="flex items-start gap-3 min-w-0 flex-1 text-left group"
+            className="flex w-full min-w-0 flex-1 items-start gap-3 p-2 pr-10 text-left group hems-wide:pr-32"
           >
             <ProjectorPhoto photo={item.photo_url} name={item.name} />
 
