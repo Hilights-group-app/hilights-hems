@@ -70,6 +70,19 @@ test('switching branch or account discards previews and late responses',async()=
   assert.ok(!JSON.stringify(tree).includes('OLD ACCOUNT STOCK'));assert.equal(nodes(tree,n=>n.props?.['aria-label']==='Open EMS Assistant')[0].props['aria-expanded'],false);app.unmount();
  }
 });
+test('existing Draft previews show before/after quantities and a Save changes button, then reopen the same list',async()=>{
+ const proposal={kind:'draft',operation:'update',title:'EV-2026-0063',details:['Update this Draft only'],
+  lines:[{name:'Ringlock - Standart 2m',previousQuantity:0,quantity:56,unit:'pcs'}],token:'edit-preview'};
+ const app=mount({respond:body=>Promise.resolve(Response.json(body.action==='chat'?{text:'Review changes.',proposals:[proposal]}:
+  {saved:{kind:'draft',id:id(900),title:'EV-2026-0063',href:'/inventory/lists/'+id(900),message:'Updated Draft'}}))});
+ await app.settle();await app.open();let tree=await app.send('Update EV-2026-0063');
+ assert.equal(nodes(tree,n=>n.type==='button'&&JSON.stringify(n.props.children).includes('Create Draft')).length,0);
+ const save=nodes(tree,n=>n.type==='button'&&n.props.children==='Save Draft changes')[0];assert.ok(save);
+ assert.ok(nodes(tree,n=>n.type==='b'&&JSON.stringify(n.props.children).includes('0 → ')).length);
+ save.props.onClick();tree=await app.settle();assert.equal(app.requests[1].token,'edit-preview');
+ nodes(tree,n=>n.type==='button'&&JSON.stringify(n.props.children).includes('EV-2026-0063'))[0].props.onClick();
+ assert.equal(app.storage.get('active-list'),id(900));assert.deepEqual(app.navigation,['/inventory/lists/'+id(900)]);app.unmount();
+});
 test('a delayed initial session cannot resurrect a signed-out account',async()=>{
  const app=mount({lateSession:true});app.auth(null);app.resolveSession(id(99));assert.equal(await app.settle(),null);app.unmount();
 });

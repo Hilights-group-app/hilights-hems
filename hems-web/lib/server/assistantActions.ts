@@ -14,7 +14,9 @@ type DraftLine = {
 type IntentBase = { version: 1; id: string; userId: string; branch: "dubai" | "ksa"; expires: number };
 type EventIntent = IntentBase & { kind: "event"; params: Record<string, unknown> };
 type DraftIntent = IntentBase & { kind: "draft"; header: Record<string, unknown>; lines: DraftLine[] };
-export type AssistantIntent = EventIntent | DraftIntent;
+export type DraftEditIntent = IntentBase & { kind: "draft_edit"; listId: string; reference: string;
+  expectedList: Record<string, unknown>; expectedItems: Record<string, unknown>[]; changes: DraftLine[] };
+export type AssistantIntent = EventIntent | DraftIntent | DraftEditIntent;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const canAssistantCalendar = (role: UserRole) => ["admin", "project_manager"].includes(role);
 export const canAssistantDraft = (role: UserRole) => ["admin", "warehouse_manager", "head", "viewer", "technical_director"].includes(role);
@@ -29,7 +31,7 @@ export function assistantPermission(context: Pick<AssistantContext, "role" | "de
     : action === "edit_report" ? ["admin", "technical_director"].includes(context.role) || context.role === "head" && department != null && context.department === department
     : action === "manage_lists" ? ["admin", "technical_director", "warehouse_manager"].includes(context.role)
     : context.role === "admin";
-  return { allowed, needsDepartment: false, supportedInChat: action === "create_calendar_event" || action === "create_draft" };
+  return { allowed, needsDepartment: false, supportedInChat: action === "create_calendar_event" || action === "create_draft" || action === "own_draft" };
 }
 export function field(value: unknown, name: string, limit: number, required = false) {
   if (value != null && typeof value !== "string") throw new AssistantError("Invalid " + name + ".");
@@ -55,9 +57,11 @@ export function readAssistantIntent(token: unknown, context: Pick<AssistantConte
   let intent: AssistantIntent;
   try { intent = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8")); }
   catch { throw new AssistantError("This preview is invalid. Ask for a new preview."); }
-  if (intent.version !== 1 || !UUID.test(intent.id) || !["event", "draft"].includes(intent.kind) || !Number.isFinite(intent.expires)
+  if (intent.version !== 1 || !UUID.test(intent.id) || !["event", "draft", "draft_edit"].includes(intent.kind) || !Number.isFinite(intent.expires)
     || intent.expires < Date.now()) throw new AssistantError("This preview expired. Ask for a new preview.");
   if (intent.userId !== context.userId || intent.branch !== context.branch) throw new AssistantError("The account or branch changed. Ask for a new preview.", 403);
+  if (intent.kind === "draft_edit" && (!UUID.test(intent.listId) || !intent.expectedList || !Array.isArray(intent.expectedItems)
+    || !Array.isArray(intent.changes) || !intent.changes.length || intent.changes.length > 250)) throw new AssistantError("Invalid draft update preview.");
   return intent;
 }
 export function prepareAssistantEvent(context: AssistantContext, input: Record<string, unknown>) {
@@ -132,6 +136,10 @@ export async function prepareAssistantDraft(context: AssistantContext, input: Re
 }
 export async function executeAssistantIntent(context: AssistantContext, intent: AssistantIntent) {
   if (intent.userId !== context.userId || intent.branch !== context.branch || intent.expires < Date.now()) throw new AssistantError("The preview expired or account/branch changed.", 403);
+  if (intent.kind === "draft_edit") {
+    const { executeAssistantDraftEdit } = await import("./assistantDraftEdit");
+    return executeAssistantDraftEdit(context, intent);
+  }
   if (intent.kind === "event") {
     if (!canAssistantCalendar(context.role)) throw new AssistantError("Your calendar permissions changed. Refresh.", 403);
     const { data, error } = await context.client.rpc("hems_create_calendar_event_details", { ...intent.params, p_request_id: intent.id }).abortSignal(context.signal);

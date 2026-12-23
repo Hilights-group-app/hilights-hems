@@ -2,9 +2,10 @@ export type AssistantMessage = { role: "user" | "assistant"; content: string };
 export type AssistantProposal = {
   token: string;
   kind: "event" | "draft";
+  operation?: "create" | "update";
   title: string;
   details: string[];
-  lines: { name: string; quantity: number; unit: string }[];
+  lines: { name: string; quantity: number; unit: string; previousQuantity?: number }[];
 };
 export type AssistantStock = {
   ref: string;

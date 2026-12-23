@@ -147,10 +147,10 @@ export default function HemsAssistant() {
           {message.proposals?.map(proposal => <div key={proposal.token} className={styles.preview}>
             <strong>{proposal.title}</strong><small>{label} · Preview</small>
             {proposal.details.map((detail, index) => <p key={index} dir="auto">{detail}</p>)}
-            {proposal.lines.length ? <ul>{proposal.lines.map((line, index) => <li key={index}><span>{line.name}</span><b>{line.quantity} {line.unit}</b></li>)}</ul> : null}
+            {proposal.lines.length ? <ul>{proposal.lines.map((line, index) => <li key={index}><span>{line.name}</span><b>{line.previousQuantity != null ? `${line.previousQuantity} → ` : ""}{line.quantity} {line.unit}</b></li>)}</ul> : null}
             {saved[proposal.token] ? <div className={styles.saved}><span><Check size={14}/>{saved[proposal.token].message}</span>
               <button type="button" onClick={() => openSaved(saved[proposal.token])}>Open {proposal.kind === "draft" ? saved[proposal.token].title : "calendar"}<ChevronRight size={14}/></button></div>
-              : <button type="button" className={styles.create} disabled={busy || !online} onClick={() => void confirm(proposal)}>Create {proposal.kind === "draft" ? "Draft" : "Event"}</button>}
+              : <button type="button" className={styles.create} disabled={busy || !online} onClick={() => void confirm(proposal)}>{proposal.operation === "update" ? "Save Draft changes" : `Create ${proposal.kind === "draft" ? "Draft" : "Event"}`}</button>}
           </div>)}
         </div>)}
         {busy ? <div className={styles.thinking} role="status"><Loader2 size={14} className="animate-spin"/>Working…</div> : null}
