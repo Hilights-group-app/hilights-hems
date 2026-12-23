@@ -19,11 +19,11 @@ export default function QuantityItemStockEditor({ item, onSaved }: { item: Switc
     finally { setBusy(false); }
   }
   return <div className="my-3 rounded-xl border border-gray-200 p-3">
-    <div className="grid grid-cols-2 gap-2">{[["Total Qty", total, setTotal], ["Maintenance", maintenance, setMaintenance]].map(([label, value, setter]) =>
+    <div className="grid grid-cols-2 gap-2">{[["Local Qty", total, setTotal], ["Maintenance", maintenance, setMaintenance]].map(([label, value, setter]) =>
       <label key={String(label)} className="text-[9px] font-semibold text-gray-600">{String(label)}<input type="number" min={0} step={1} disabled={busy}
         value={value as number} onChange={event => (setter as (n: number) => void)(Number(event.target.value))}
         className="mt-1 h-9 w-full rounded-lg border border-gray-300 px-2 text-[11px] text-gray-900" /></label>)}</div>
-    <p className="my-2 text-[9px] text-gray-500">Use Lists for dispatch and receipt. Stock edits are blocked while a list is open.</p>
+    <p className="my-2 text-[9px] text-gray-500">Quantities in this branch only. Use Lists for dispatch and receipt. Stock edits are blocked while a list is open.</p>
     {error ? <p role="alert" className="mb-2 text-[10px] text-red-700">{error}</p> : null}
     <button type="button" disabled={busy} onClick={() => void save()} className="w-full rounded-lg bg-black py-2 text-[10px] font-semibold text-white disabled:opacity-40">{busy ? "Saving…" : "Save Quantities"}</button>
   </div>;

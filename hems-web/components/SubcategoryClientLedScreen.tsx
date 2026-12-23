@@ -1,4 +1,6 @@
 "use client";
+import { useCompanyInventoryTotals } from "@/lib/useCompanyInventoryTotals";
+import InventoryStockCard from "@/components/InventoryStockCard";
 import ReservedStockBadge, { ReservationReadStatus, ReservedForStock } from "@/components/ReservedStockBadge";
 
 import { uploadEquipmentPhoto as uploadPhoto } from "@/lib/imageUploads";
@@ -2698,6 +2700,8 @@ function SortableLedModel({
   disabled?: boolean;
   children: React.ReactNode;
 }) {
+  const companyStock=useCompanyInventoryTotals("matrix_model",id);
+
   const {
     attributes,
     listeners,
@@ -2715,6 +2719,7 @@ function SortableLedModel({
     position: "relative",
   };
 
+  if(companyStock?.local_total===0)return null;
   return (
     <div ref={setNodeRef} style={style} className="relative pl-2 hems-wide:pl-3">
       {!disabled ? (
@@ -2759,7 +2764,7 @@ function LedModelCard({
     void onRowsReorder(model.id, String(event.active.id), String(event.over.id));
   }
   return (
-    <div data-led-model-card="true"
+    <InventoryStockCard recordType={"matrix_model"} recordId={model.id} data-led-model-card="true"
       onClick={(event)=>{
         if (!editable || activeDraftList || document.documentElement.dataset.hemsLayout!=="desktop") return;
         if ((event.target as Element).closest("a,button,input,select,textarea,label")) return;
@@ -2792,7 +2797,7 @@ function LedModelCard({
             </div>
           </SortableContext>
         </DndContext>}
-    </div>
+    </InventoryStockCard>
   );
 }
 
@@ -2805,6 +2810,8 @@ function SortableCabinetRow({
   disabled?: boolean;
   children: React.ReactNode;
 }) {
+  const companyStock=useCompanyInventoryTotals("matrix_row",id);
+
   const {
     attributes,
     listeners,
@@ -2822,6 +2829,7 @@ function SortableCabinetRow({
     position: "relative",
   };
 
+  if(companyStock?.local_total===0)return null;
   return (
     <div
       ref={setNodeRef}
@@ -2866,7 +2874,7 @@ function LedCabinetInventoryItem({
       clampQty(row.maintenance_qty),reservations.index.quantity("matrix_row",row.id)));
   const untracked=Math.max(0,legacyMovement-clampQty(row.in_ksa_qty));
   return (
-    <div data-led-cabinet-row="true" data-led-inventory-item="true"
+    <InventoryStockCard recordType={"matrix_row"} recordId={row.id} data-led-cabinet-row="true" data-led-inventory-item="true"
       tabIndex={editable && !activeDraftList ? 0 : undefined}
       onClick={(event)=>{
         if (!editable || activeDraftList || document.documentElement.dataset.hemsLayout!=="desktop") return;
@@ -2889,7 +2897,7 @@ function LedCabinetInventoryItem({
                 {[row.cabinet_model,row.size].filter(Boolean).join(" · ")}
               </p>
               {row.pcs_per_box ? <p className="mt-1 text-[9px] font-medium text-gray-500">{row.pcs_per_box} pcs / box</p> : null}
-            <InventoryQuantitySummary total={toSqm(row.qty,row.size)} available={toSqm(available,row.size)}
+            <InventoryQuantitySummary recordType="matrix_row" recordId={row.id} area={toSqm(1,row.size)} total={toSqm(row.qty,row.size)} available={toSqm(available,row.size)}
               maintenance={toSqm(clampQty(row.maintenance_qty),row.size)} inKsa={toSqm(row.in_ksa_qty,row.size)}
               search={searchName} unit="sqm"/>
           </div>
@@ -2916,6 +2924,6 @@ function LedCabinetInventoryItem({
             className="flex h-7 w-7 items-center justify-center rounded-full border border-gray-300 text-base text-gray-700 hover:bg-gray-50 hems-wide:hidden">⋮</button> : null}
         </div>
       </div>
-    </div>
+    </InventoryStockCard>
   );
 }

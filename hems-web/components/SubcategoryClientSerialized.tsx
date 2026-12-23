@@ -1,4 +1,5 @@
 "use client";
+import InventoryStockCard from "@/components/InventoryStockCard";
 import { ReservationReadStatus, ReservedForStock } from "@/components/ReservedStockBadge";
 
 import { uploadEquipmentPhoto as uploadPhoto } from "@/lib/imageUploads";
@@ -1053,7 +1054,7 @@ export default function SubcategoryClientSerialized({
     const detailsHref = `/inventory/${category}/${subcategory}/${it.id}`;
 
     return (
-      <div
+      <InventoryStockCard recordType={isQuantityItem(it) ? "matrix_model" : "item"} recordId={it.id}
         key={it.id}
         className={!isLast ? "border-b border-gray-100 pb-4 mb-4" : ""}
       >
@@ -1108,7 +1109,7 @@ export default function SubcategoryClientSerialized({
 
                 {it.pcs_per_box ? <p className="mt-1 text-[9px] font-medium text-gray-500">{it.pcs_per_box} pcs / box</p> : null}
 
-                <InventoryQuantitySummary total={stats.total} available={stats.available} maintenance={stats.maintenance} inKsa={stats.inKsa} search={it.name}/>
+                <InventoryQuantitySummary recordType={isQuantityItem(it) ? "matrix_model" : "item"} recordId={it.id} total={stats.total} available={stats.available} maintenance={stats.maintenance} inKsa={stats.inKsa} search={it.name}/>
 
                 
               </div>
@@ -1180,7 +1181,7 @@ export default function SubcategoryClientSerialized({
           ) : null}
         </div>
       
-</div>
+</InventoryStockCard>
     );
   }
 

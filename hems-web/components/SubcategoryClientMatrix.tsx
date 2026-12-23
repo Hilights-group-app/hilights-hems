@@ -1,4 +1,5 @@
 "use client";
+import InventoryStockCard from "@/components/InventoryStockCard";
 import { ReservationReadStatus, ReservedForStock } from "@/components/ReservedStockBadge";
 
 import { uploadEquipmentPhoto as uploadPhoto } from "@/lib/imageUploads";
@@ -1607,7 +1608,7 @@ export default function SubcategoryClientMatrix({
     );
     if (!length?.trim()) return;
 
-    const totalValue = prompt("Total Qty");
+    const totalValue = prompt("Local Total Qty");
     if (totalValue === null) return;
     const total = clampQty(totalValue);
 
@@ -2139,7 +2140,7 @@ export default function SubcategoryClientMatrix({
           <div className="grid grid-cols-2 gap-2">
             {(
               [
-                ["Total", "total_qty"],
+                ["Local Total", "total_qty"],
                 ["Maintenance", "maintenance_qty"],
               ] as const
             ).map(([label, field]) => (
@@ -2252,7 +2253,7 @@ export default function SubcategoryClientMatrix({
         <div className="grid grid-cols-2 gap-2">
           {(
             [
-              ["Total", "total_qty"],
+              ["Local Total", "total_qty"],
               ["Maintenance", "maintenance_qty"],
             ] as const
           ).map(([label, field]) => (
@@ -2361,7 +2362,7 @@ export default function SubcategoryClientMatrix({
 
     if (it.item_type === "rack") {
       return (
-        <div
+        <InventoryStockCard recordType={"matrix_model"} recordId={it.id}
           key={it.id}
           data-matrix-select={editable ? "true" : undefined}
           onClick={() => {
@@ -2456,7 +2457,7 @@ export default function SubcategoryClientMatrix({
                   />
                   <ReservedForStock type="matrix_model" id={it.id} />
 
-                  <InventoryQuantitySummary total={stats.total} available={stats.available} maintenance={stats.maintenance} inKsa={stats.inKsa} search={it.name}/>
+                  <InventoryQuantitySummary recordType="matrix_model" recordId={it.id} total={stats.total} available={stats.available} maintenance={stats.maintenance} inKsa={stats.inKsa} search={it.name}/>
                 </div>
               </div>
             </div>
@@ -2506,7 +2507,7 @@ export default function SubcategoryClientMatrix({
             )}
           </div>
 
-        </div>
+        </InventoryStockCard>
       );
     }
 
@@ -2514,7 +2515,7 @@ export default function SubcategoryClientMatrix({
       const cableRows = sortCableRows(cableRowsByItem[it.id] || []);
 
       return (
-        <div
+        <InventoryStockCard recordType={"matrix_model"} recordId={it.id}
           key={it.id}
           data-matrix-select={editable ? "true" : undefined}
           onClick={() => {
@@ -2596,7 +2597,7 @@ export default function SubcategoryClientMatrix({
                     allocationsByRecordKey[`matrix_row:${row.id}`] || [];
 
                   return (
-                    <div
+                    <InventoryStockCard recordType="matrix_row" recordId={row.id}
                       key={row.id}
                       data-matrix-select={editable ? "true" : undefined}
                       onClick={(event) => {
@@ -2615,69 +2616,8 @@ export default function SubcategoryClientMatrix({
                       }`}
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 hems-wide:hidden">
-                          <span className="w-10 shrink-0 break-words text-[9px] font-bold">
-                            {row.cable_length}
-                          </span>
-                          <div
-                            className="grid min-w-0 flex-1 gap-2 text-center"
-                            style={{ gridTemplateColumns: `repeat(${2 + Number(s.maintenance > 0) + Number(s.inKsa > 0)}, minmax(0, 1fr))` }}
-                          >
-                            <div className="min-w-0">
-                              <div className="mb-1 text-[8px] font-semibold text-gray-500">Total</div>
-                              <div className="rounded-md bg-gray-100 px-1 py-0.5 text-[9px] font-semibold">{s.total}</div>
-                            </div>
-                            <div className="min-w-0">
-                              <div className="mb-1 text-[8px] font-semibold text-gray-500">Available</div>
-                              <div className="rounded-md bg-green-100 px-1 py-0.5 text-[9px] font-semibold">{s.available}</div>
-                            </div>
-                            {s.maintenance > 0 ? (
-                              <div className="min-w-0">
-                                <div className="mb-1 break-words text-[8px] font-semibold text-gray-500">Maintenance</div>
-                                <div className="rounded-md bg-yellow-100 px-1 py-0.5 text-[9px] font-semibold">{s.maintenance}</div>
-                              </div>
-                            ) : null}
-                            {s.inKsa > 0 ? (
-                              <div className="min-w-0">
-                                <div className="mb-1 text-[8px] font-semibold text-blue-700">In KSA</div>
-                                <Link
-                                  href={`/inventory/ksa?search=${encodeURIComponent(it.name)}`}
-                                  onClick={(event) => event.stopPropagation()}
-                                  title={`${s.inKsa} pcs in KSA`}
-                                  className="block rounded-md bg-blue-100 px-1 py-0.5 text-[9px] font-semibold text-blue-800 hover:bg-blue-200"
-                                >
-                                  {s.inKsa}
-                                </Link>
-                              </div>
-                            ) : null}
-                          </div>
-                        </div>
-                        <div className="hidden flex-wrap items-center gap-x-3 gap-y-1.5 hems-wide:flex">
-                          <span className="min-w-10 max-w-full break-words text-[9px] font-bold hems-wide:min-w-12 hems-wide:text-[10px]">
-                            {row.cable_length}
-                          </span>
-                          <span className="inline-flex rounded-lg bg-gray-100 px-2 py-1 text-[7px] font-bold hems-wide:text-[8px]">
-                            Total Qty: {s.total}
-                          </span>
-                          <span className="inline-flex rounded-lg bg-green-100 px-2 py-1 text-[7px] font-bold text-green-900 hems-wide:text-[8px]">
-                            Available Qty: {s.available}
-                          </span>
-                          {s.maintenance > 0 ? (
-                            <span className="inline-flex rounded-lg bg-yellow-100 px-2 py-1 text-[7px] font-bold text-yellow-900 hems-wide:text-[8px]">
-                              Maintenance: {s.maintenance}
-                            </span>
-                          ) : null}
-                          {s.inKsa > 0 ? (
-                            <Link
-                              href={`/inventory/ksa?search=${encodeURIComponent(it.name)}`}
-                              onClick={(event) => event.stopPropagation()}
-                              title={`${s.inKsa} pcs in KSA`}
-                              className="inline-flex rounded-lg bg-blue-100 px-2 py-1 text-[7px] font-bold text-blue-800 transition hover:bg-blue-200 hems-wide:text-[8px]"
-                            >
-                              In KSA: {s.inKsa}
-                            </Link>
-                          ) : null}
-                        </div>
+                        <p className="text-[10px] font-bold">{row.cable_length}</p>
+                        <InventoryQuantitySummary recordType="matrix_row" recordId={row.id} total={s.total} available={s.available} maintenance={s.maintenance} search={it.name}/>
                         <ReservedForStock type="matrix_row" id={row.id} />
                         {row.pcs_per_box ? <p className="mt-1 text-[9px] font-medium text-gray-500">{row.pcs_per_box} pcs / box</p> : null}
                         <AllocationBadges allocations={rowAllocations} />
@@ -2711,19 +2651,19 @@ export default function SubcategoryClientMatrix({
                           compact
                         />
                       </div>
-                    </div>
+                    </InventoryStockCard>
                   );
                 })
               )}
             </div>
           </div>
 
-        </div>
+        </InventoryStockCard>
       );
     }
 
     return (
-      <div
+      <InventoryStockCard recordType={"matrix_model"} recordId={it.id}
         key={it.id}
         data-matrix-select={editable ? "true" : undefined}
         onClick={() => {
@@ -2817,13 +2757,13 @@ export default function SubcategoryClientMatrix({
                 />
                   <ReservedForStock type="matrix_model" id={it.id} />
 
-                <InventoryQuantitySummary total={stats.total} available={stats.available} maintenance={stats.maintenance} inKsa={stats.inKsa} search={it.name}/>
+                <InventoryQuantitySummary recordType="matrix_model" recordId={it.id} total={stats.total} available={stats.available} maintenance={stats.maintenance} inKsa={stats.inKsa} search={it.name}/>
               </div>
             </div>
           </div>
 
         </div>
-      </div>
+      </InventoryStockCard>
     );
   }
 

@@ -1,4 +1,5 @@
 "use client";
+import InventoryStockCard from "@/components/InventoryStockCard";
 import { ReservationReadStatus, ReservedForStock } from "@/components/ReservedStockBadge";
 
 import { uploadEquipmentPhoto as uploadPhoto } from "@/lib/imageUploads";
@@ -1804,7 +1805,7 @@ function ProjectorItemRow({
   const router = useRouter();
 
   return (
-    <div className={!isLast ? "border-b border-gray-100 pb-4 mb-4" : ""}>
+    <InventoryStockCard recordType={"item"} recordId={item.id} className={!isLast ? "border-b border-gray-100 pb-4 mb-4" : ""}>
       <div
         data-projector-item-id={item.id}
         data-projector-item-row="true"
@@ -1843,7 +1844,7 @@ function ProjectorItemRow({
                 </p>
               ) : null}
 
-              <InventoryQuantitySummary total={stats.total} available={stats.available} maintenance={stats.maintenance} inKsa={stats.inKsa} search={item.name}/>
+              <InventoryQuantitySummary recordType="item" recordId={item.id} total={stats.total} available={stats.available} maintenance={stats.maintenance} inKsa={stats.inKsa} search={item.name}/>
 
               
             </div>
@@ -1918,6 +1919,6 @@ function ProjectorItemRow({
         ) : null}
       </div>
     
-</div>
+</InventoryStockCard>
   );
 }

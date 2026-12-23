@@ -1,5 +1,6 @@
 // components/SubcategoryClientChainHoist.tsx
 "use client";
+import InventoryStockCard from "@/components/InventoryStockCard";
 import { ReservationReadStatus, ReservedForStock } from "@/components/ReservedStockBadge";
 
 import { uploadEquipmentPhoto as uploadPhoto } from "@/lib/imageUploads";
@@ -1686,7 +1687,7 @@ export default function SubcategoryClientChainHoist({
             const hoistDetails = getHoistListDetails(it);
 
             return (
-              <div
+              <InventoryStockCard recordType={"item"} recordId={it.id}
                 key={it.id}
                 className={!isLast ? "border-b border-gray-100 pb-4 mb-4" : ""}
               >
@@ -1758,7 +1759,7 @@ export default function SubcategoryClientChainHoist({
                       ) : null}
 
                       {/* Mobile stats */}
-                      <InventoryQuantitySummary total={st.total} available={st.available} maintenance={st.maintenance} inKsa={st.inKsa} search={it.name} expired={st.expired} failed/>
+                      <InventoryQuantitySummary recordType="item" recordId={it.id} total={st.total} available={st.available} maintenance={st.maintenance} inKsa={st.inKsa} search={it.name} expired={st.expired} failed/>
 
                       
                     </div>
@@ -1831,7 +1832,7 @@ export default function SubcategoryClientChainHoist({
                   ) : null}
                 </div>
               
-</div>
+</InventoryStockCard>
             );
           })}
         </div>
