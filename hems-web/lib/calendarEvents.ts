@@ -3,6 +3,7 @@ import type { EquipmentListType } from "./equipmentLists";
 export const CALENDAR_EVENTS_EVENT = "hems:calendar-events-change";
 export const LEGACY_CALENDAR_EVENT_SELECT = "id,title,venue,start_date,end_date,note,created_by,created_by_name,created_at";
 export const CALENDAR_EVENT_SELECT = `${LEGACY_CALENDAR_EVENT_SELECT},event_type,show_date`;
+export const CALENDAR_BRANCH_EVENT_SELECT = `${CALENDAR_EVENT_SELECT},branch_id`;
 export const CALENDAR_SETUP_MESSAGE = "Run event-schedule-layout.sql in Supabase to enable client names, Maps links and schedule editing.";
 export type CalendarEventType = "local_event" | "dry_hire";
 export type CalendarEvent = {
@@ -11,6 +12,7 @@ export type CalendarEvent = {
   event_type?: CalendarEventType | null; show_date?: string | null;
   schedule_mode?: "single_dates"|"daily"; schedule_revision?: number;
   client_name?:string; location_url?:string;
+  branch_id?: "dubai" | "ksa";
 };
 export type CalendarEventForm = { type: CalendarEventType; title: string; venue: string; start: string; show: string; end: string; note: string };
 
@@ -41,6 +43,19 @@ export function calendarEventListFields(type: EquipmentListType, event: Calendar
   if (type === "local_event") return { eventName: event.title, venue: event.venue, setupDate: event.start_date, dismantlingDate: event.end_date };
   if (type === "dry_hire") return { pickupDate: event.start_date, returnDate: event.end_date };
   return {};
+}
+
+/** Ongoing events remain selectable until their final calendar day in this branch. */
+export function calendarUpcomingEventEligible(event: CalendarEvent, today: string, branch: "dubai" | "ksa", type: CalendarEventType = "local_event") {
+  return event.branch_id === branch && calendarEventMatchesType(event, type) && validDate(event.start_date)
+    && validDate(event.end_date) && event.end_date >= event.start_date && event.end_date >= today;
+}
+
+export function calendarUpcomingListFields(event: CalendarEvent, today: string, branch: "dubai" | "ksa") {
+  if (!calendarUpcomingEventEligible(event, today, branch)) throw new Error("Choose an ongoing or upcoming Local Event in this branch.");
+  const eventName = event.title.trim(), venue = (event.venue || "").trim();
+  if (!eventName || eventName.length > 160 || venue.length > 200) throw new Error("This Calendar event needs its name or venue corrected.");
+  return { eventName, venue, setupDate: event.start_date, dismantlingDate: event.end_date };
 }
 
 export function calendarEventMatchesType(event: CalendarEvent, type: EquipmentListType): boolean {

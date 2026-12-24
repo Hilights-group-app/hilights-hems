@@ -9,7 +9,7 @@
     "lint": "eslint",
     "test:branches": "node --test tests/full-branches-db.test.cjs tests/inventory-branches.test.cjs tests/branch-offline.test.cjs tests/branch-calendar-pdf.test.cjs tests/inventory-stock-pdf.test.cjs tests/equipment-list-order.test.cjs tests/active-list-layout.test.cjs tests/event-schedule-pdf-button.test.cjs",
     "test:roles": "node --test tests/branch-user-roles.test.cjs tests/branch-user-roles-db.test.cjs",
-    "test:assistant": "node --test tests/assistant.test.cjs tests/assistant-led.test.cjs tests/assistant-api.test.cjs tests/assistant-db.test.cjs tests/assistant-widget.test.cjs"
+    "test:assistant": "node --test tests/assistant*.test.cjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

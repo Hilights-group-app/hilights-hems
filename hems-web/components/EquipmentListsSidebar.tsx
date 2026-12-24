@@ -24,7 +24,7 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { getAppLayout } from "@/lib/appLayout";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   canCreateEquipmentLists,
   canCreateMaintenanceLists,
@@ -36,6 +36,9 @@ import { createClient } from "@/lib/supabase/client";
 import { createRefreshQueue } from "@/lib/workspaceRefresh";
 import ClosedListFolders from "@/components/ClosedListFolders";
 import WorkingListFolder from "@/components/WorkingListFolder";
+import CalendarEventPicker from "@/components/CalendarEventPicker";
+import { CALENDAR_BRANCH_EVENT_SELECT, calendarUpcomingListFields, calendarUpcomingEventEligible, type CalendarEvent } from "@/lib/calendarEvents";
+import { scheduleDateLabel, scheduleToday } from "@/lib/eventSchedule";
 import {
   ACTIVE_EQUIPMENT_LIST_EVENT,
   ACTIVE_EQUIPMENT_LIST_KEY,
@@ -118,6 +121,7 @@ const LIST_SELECT = `
   maintenance_sent_date,
   notes,
   created_by,
+  calendar_event_id,
   created_by_name,
   shared_with,
   created_at,
@@ -248,6 +252,7 @@ function SidebarListHeading({
           {location}
         </span>
       ) : null}
+      {localEvent && list.notes?.trim() ? <span className="mt-0.5 line-clamp-2 block break-words text-[10px] leading-4 text-gray-600" data-sidebar-list-note>{list.notes.trim()}</span> : null}
       <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
         <span
           className="break-all text-[9px] font-medium leading-3 text-gray-500"
@@ -312,6 +317,11 @@ export default function EquipmentListsSidebar() {
     null,
   );
   const [form, setForm] = useState<FormState>(emptyBranchForm);
+  const [calendarSelection, setCalendarSelection] = useState<{ event: CalendarEvent; owner: string; branch: string } | null>(null);
+  const createBusy = useRef(false);
+  const branch=workspaceBranch();
+  const calendarToday=()=>scheduleToday(new Date(),branch==="ksa"?"Asia/Riyadh":"Asia/Dubai");
+  const calendarEvent=calendarSelection?.owner===currentUserId&&currentUserId===getUserId()&&calendarSelection.branch===branch?calendarSelection.event:null;
 
   useEffect(() => {
     let cancelled = false;
@@ -686,23 +696,37 @@ export default function EquipmentListsSidebar() {
   );
 
   function updateForm<K extends keyof FormState>(key: K, value: FormState[K]) {
+    if(createBusy.current||saving)return;
     setForm((current) => ({ ...current, [key]: value }));
   }
 
   function closeCreate() {
-    if (saving) return;
+    if (saving||createBusy.current) return;
     setCreateOpen(false);
     setSelectedType(null);
     setForm(emptyBranchForm());
+    setCalendarSelection(null);
     setError("");
   }
 
   function selectType(type: EquipmentListType) {
+    if(saving||createBusy.current)return;
     if (type === "internal_use" && !canManageLists) return;
     if (type === "maintenance" && !canCreateMaintenance) return;
     setSelectedType(type);
     setForm(emptyBranchForm());
+    setCalendarSelection(null);
     setError("");
+  }
+
+  function chooseCalendarEvent(event: CalendarEvent | null) {
+    if(createBusy.current||saving)return;
+    if(!event){setCalendarSelection(null);setForm(previous=>({...previous,eventName:"",venue:"",setupDate:"",dismantlingDate:""}));return;}
+    try{
+      if(!currentUserId||currentUserId!==getUserId())throw new Error("Sign in again before choosing an event.");
+      const fields=calendarUpcomingListFields(event,calendarToday(),branch);
+      setCalendarSelection({event,owner:currentUserId,branch});setForm(previous=>({...previous,...fields}));setError("");
+    }catch(failure){setError((failure as Error).message);}
   }
 
   function canEditWorkingList(list: EquipmentList | null) {
@@ -764,7 +788,7 @@ export default function EquipmentListsSidebar() {
     }
 
     if (type === "local_event") {
-      if (!form.eventName.trim()) return "Event Name is required.";
+      if (!calendarEvent||!calendarUpcomingEventEligible(calendarEvent,calendarToday(),branch)) return "Choose an ongoing or upcoming event from Calendar.";
       if (!form.venue.trim()) return "Venue is required.";
       if (!form.setupDate) return "Setup Date is required.";
       if (!form.dismantlingDate) return "Dismantling Date is required.";
@@ -811,7 +835,7 @@ export default function EquipmentListsSidebar() {
       !canCreateLists ||
       (selectedType === "internal_use" && !canManageLists) ||
       (selectedType === "maintenance" && !canCreateMaintenance) ||
-      saving
+      saving || createBusy.current
     ) {
       return;
     }
@@ -822,12 +846,28 @@ export default function EquipmentListsSidebar() {
       return;
     }
 
-    setSaving(true);
+    createBusy.current=true;setSaving(true);
     setError("");
 
     try {
       const userId = currentUserId || getUserId();
       if (!userId) throw new Error("Please sign in again before creating a list.");
+      let localFields = {eventName:form.eventName,venue:form.venue,setupDate:form.setupDate,dismantlingDate:form.dismantlingDate};
+      if(selectedType==="local_event"){
+        if(!calendarEvent)throw new Error("Choose an ongoing or upcoming event from Calendar.");
+        const {data:fresh,error:readError}=await supabase.from("hems_calendar_events").select(CALENDAR_BRANCH_EVENT_SELECT)
+          .eq("id",calendarEvent.id).eq("branch_id",branch).gte("end_date",calendarToday()).maybeSingle();
+        if(readError)throw new Error("Could not verify this Calendar event. Refresh events and try again.");
+        if(userId!==getUserId()||branch!==workspaceBranch())throw new Error("The account or branch changed. Reopen Create List.");
+        if(!fresh){setCalendarSelection(null);setForm(previous=>({...previous,eventName:"",venue:"",setupDate:"",dismantlingDate:""}));throw new Error("This event is no longer available. Choose another ongoing or upcoming event.");}
+        const fields=calendarUpcomingListFields(fresh,calendarToday(),branch);
+        const snapshot=(event:CalendarEvent)=>JSON.stringify([event.title,event.venue,event.start_date,event.end_date]);
+        if(snapshot(fresh)!==snapshot(calendarEvent)){
+          setCalendarSelection({event:fresh,owner:userId,branch});setForm(previous=>({...previous,...fields}));
+          throw new Error("Calendar event details changed. Review the updated information, then create the draft.");
+        }
+        localFields={...fields,venue:fields.venue||form.venue.trim()};
+      }
 
       const dubai = locations.find((location) => location.code === (workspaceBranch() === "ksa" ? "KSA" : "DUBAI"));
       const transferLocation = locations.find(
@@ -838,14 +878,16 @@ export default function EquipmentListsSidebar() {
           ? form.otherLocation.trim()
           : transferLocation?.name || form.transferLocationCode;
 
+      if(userId!==getUserId()||branch!==workspaceBranch())throw new Error("The account or branch changed. Reopen Create List.");
       const payload = {
         list_type: selectedType,
         status: "draft" as const,
         client_company:
           selectedType === "dry_hire" ? form.clientCompany.trim() : null,
         event_name:
-          selectedType === "local_event" ? form.eventName.trim() : null,
-        venue: selectedType === "local_event" ? form.venue.trim() : null,
+          selectedType === "local_event" ? localFields.eventName.trim() : null,
+        venue: selectedType === "local_event" ? localFields.venue.trim() : null,
+        ...(selectedType === "local_event" ? {calendar_event_id:calendarEvent!.id} : {}),
         purpose:
           selectedType === "internal_use" ? form.purpose.trim() : null,
         assigned_to:
@@ -877,9 +919,9 @@ export default function EquipmentListsSidebar() {
         pickup_date: selectedType === "dry_hire" ? form.pickupDate : null,
         return_date: selectedType === "dry_hire" ? form.returnDate : null,
         setup_date:
-          selectedType === "local_event" ? form.setupDate : null,
+          selectedType === "local_event" ? localFields.setupDate : null,
         dismantling_date:
-          selectedType === "local_event" ? form.dismantlingDate : null,
+          selectedType === "local_event" ? localFields.dismantlingDate : null,
         loading_date:
           selectedType === "transfer_out" ? form.loadingDate : null,
         receiving_date:
@@ -902,6 +944,7 @@ export default function EquipmentListsSidebar() {
       if (insertError || !data) {
         throw insertError || new Error("List was not created.");
       }
+      if(userId!==getUserId()||branch!==workspaceBranch())return;
 
       const created = data as EquipmentList;
       setLists((current) => [created, ...current]);
@@ -910,11 +953,12 @@ export default function EquipmentListsSidebar() {
       setCreateOpen(false);
       setSelectedType(null);
       setForm(emptyBranchForm());
+      setCalendarSelection(null);
     } catch (createError: any) {
       console.error("create equipment list error", createError);
       setError(createError?.message || "Failed to create list.");
     } finally {
-      setSaving(false);
+      createBusy.current=false;setSaving(false);
     }
   }
 
@@ -996,6 +1040,7 @@ export default function EquipmentListsSidebar() {
               <button
                 type="button"
                 onClick={() => {
+                  if(createBusy.current||saving)return;
                   setSelectedType(null);
                   setError("");
                 }}
@@ -1024,17 +1069,19 @@ export default function EquipmentListsSidebar() {
                 form={form}
                 locations={locations}
                 updateForm={updateForm}
+                owner={currentUserId||""} calendarEvent={calendarEvent} chooseCalendarEvent={chooseCalendarEvent} saving={saving}
               />
 
               <label className="block">
                 <span className="mb-1 block text-[9px] font-semibold uppercase tracking-wide text-gray-500">
-                  Notes
+                  {selectedType==="local_event"?"List note":"Notes"}
                 </span>
                 <textarea
-                  rows={3}
+                  rows={selectedType==="local_event"?2:3}
                   value={form.notes}
                   onChange={(event) => updateForm("notes", event.target.value)}
-                  placeholder="Optional notes"
+                  placeholder={selectedType==="local_event"?"e.g. Video list / Lighting list":"Optional notes"}
+                  disabled={saving}
                   className={`${inputClass()} resize-none`}
                 />
               </label>
@@ -1048,7 +1095,7 @@ export default function EquipmentListsSidebar() {
               <button
                 type="button"
                 onClick={() => void createList()}
-                disabled={saving}
+                disabled={saving||(selectedType==="local_event"&&(!calendarEvent||!calendarUpcomingEventEligible(calendarEvent,calendarToday(),branch)))}
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-black px-3 py-2.5 text-[11px] font-semibold text-white transition hover:bg-gray-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {saving ? (
@@ -1468,11 +1515,13 @@ function ListFields({
   form,
   locations,
   updateForm,
+  owner, calendarEvent, chooseCalendarEvent, saving,
 }: {
   type: EquipmentListType;
   form: FormState;
   locations: InventoryLocation[];
   updateForm: <K extends keyof FormState>(key: K, value: FormState[K]) => void;
+  owner: string; calendarEvent: CalendarEvent | null; chooseCalendarEvent: (event: CalendarEvent | null) => void; saving: boolean;
 }) {
   const externalLocations = locations.filter(
     (location) => location.code !== (workspaceBranch() === "ksa" ? "KSA" : "DUBAI"),
@@ -1505,29 +1554,19 @@ function ListFields({
   if (type === "local_event") {
     return (
       <div className="space-y-2.5">
-        <TextField
-          label="Event Name"
-          value={form.eventName}
-          placeholder="Event name"
-          onChange={(value) => updateForm("eventName", value)}
-        />
-        <TextField
+        <CalendarEventPicker owner={owner} value={calendarEvent} onChange={chooseCalendarEvent} listType="local_event" upcomingOnly required disabled={saving}/>
+        {calendarEvent?<div className="space-y-1 rounded-xl border border-gray-200 bg-gray-50 px-3 py-2 text-[11px] text-gray-700" data-calendar-list-summary>
+          <strong className="block break-words text-gray-900">{form.eventName}</strong>
+          {calendarEvent.venue?.trim()?<p className="break-words">{form.venue}</p>:null}
+          <p>Setup: {scheduleDateLabel(form.setupDate)}</p><p>Dismantling: {scheduleDateLabel(form.dismantlingDate)}</p>
+        </div>:null}
+        {calendarEvent&&!calendarEvent.venue?.trim()?<TextField
           label="Venue"
           value={form.venue}
-          placeholder="Venue"
+          placeholder="Venue missing in Calendar"
+          disabled={saving}
           onChange={(value) => updateForm("venue", value)}
-        />
-        <DateField
-          label="Setup Date"
-          value={form.setupDate}
-          onChange={(value) => updateForm("setupDate", value)}
-        />
-        <DateField
-          label="Dismantling Date"
-          value={form.dismantlingDate}
-          min={form.setupDate}
-          onChange={(value) => updateForm("dismantlingDate", value)}
-        />
+        />:null}
       </div>
     );
   }
@@ -1634,11 +1673,13 @@ function TextField({
   value,
   placeholder,
   onChange,
+  disabled=false,
 }: {
   label: string;
   value: string;
   placeholder: string;
   onChange: (value: string) => void;
+  disabled?: boolean;
 }) {
   return (
     <label className="block">
@@ -1647,6 +1688,7 @@ function TextField({
       </span>
       <input
         type="text"
+        disabled={disabled}
         value={value}
         placeholder={placeholder}
         onChange={(event) => onChange(event.target.value)}

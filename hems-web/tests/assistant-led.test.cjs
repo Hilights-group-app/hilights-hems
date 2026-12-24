@@ -88,20 +88,20 @@ test('short USER clarifications retain LED model, Total and sqm; a fresh pitch q
  const conversation=[message('kadech 3andna PL2.9 total'),{role:'assistant',content:'Absen PL2.9 Power link 615 available'},
   message('nheb led screen sqm'),{role:'assistant',content:'Which model or cable length do you mean?'},message('PL2.9 500mm X 500mm')];
  const intent=resolveStockQuestion(conversation,'PL2.9 EtherCON',{kind:'cable',metric:'available'});
- assert.deepEqual(intent,{query:'pl2.9',kind:'led_screen',size:'500x500',metric:'total',unit:'sqm'});
+ assert.deepEqual(intent,{query:'pl2.9',kind:'led_screen',size:'500x500',metric:'total',unit:'sqm',all:false});
  const fresh=resolveStockQuestion([...conversation,message('kadech 3andi 2.9 led screen')],'Absen PL2.9',{size:'500x500',kind:'cable'});
- assert.deepEqual(fresh,{query:'2.9',kind:'led_screen',size:null,metric:'available',unit:null});
+ assert.deepEqual(fresh,{query:'2.9',kind:'led_screen',size:null,metric:'available',unit:null,all:false});
  const available=resolveStockQuestion([...conversation,message('available')],'PL 2.9');assert.equal(available.metric,'available');assert.equal(available.size,'500x500');
  const cobra=resolveStockQuestion([...conversation,message('Cobra kadech 3andna')],'Cobra');assert.equal(cobra.query,'cobra');assert.equal(cobra.kind,null);assert.equal(cobra.size,null);assert.equal(cobra.metric,'available');
 });
-test('the screenshot conversation is resolved by verified stock even when a tool guesses cables or only one model',async()=>{
+test('LED model then size questions use actual inventory; short answers retain pitch, total and sqm even when the tool guesses cables',async()=>{
  const db=ledDatabase(),other=ledDatabase('ksa',data=>{data.matrix_models=[];data.matrix_rows=[];});
  const conversation=[];
  for(const [question,expected] of [
-  ['kadech 3andna PL2.9 total',/Absen PL 2.9 Outdoor 1300 cab \/ 500 sqm total/],
-  ['nheb led screen sqm',/Absen PL 2.9 Outdoor 500 sqm \(1300 cab\) total/],
-  ['PL2.9 500mm X 500mm',/Absen PL 2.9 Outdoor · 500x500 150 sqm \(600 cab\) total/],
-  ['kadech 3andi 2.9 led screen',/hilights P2.9 476 cab \/ 119 sqm available/],
+  ['kadech 3andna LED 2.9 total sqm',/^To9sed LED: Absen PL 2.9 Outdoor wala hilights P2.9\?$/],
+  ['Absen',/^Cabinet size mte3 Absen PL 2.9 Outdoor: 500 × 500 mm wala 500 × 1000 mm\?$/],
+  ['500mm X 500mm',/Absen PL 2.9 Outdoor · 500x500 150 sqm \(600 cab\) total/],
+  ['kadech 3andi 2.9 led screen kolhom',/hilights P2.9 476 cab \/ 119 sqm available/],
  ]){
   conversation.push(message(question));let calls=0;
   const reply=await runAssistant(context(db.client),conversation,'test-key',other.client,async()=>{calls++;return Response.json({output:[{
@@ -111,6 +111,21 @@ test('the screenshot conversation is resolved by verified stock even when a tool
   assert.equal(calls,1);assert.deepEqual(reply.proposals,[]);conversation.push({role:'assistant',content:reply.text});
  }
  assert.ok([...db.calls,...other.calls].every(call=>call.name==='hems_assistant_stock'),'all searches are read-only');
+});
+test('all/both answers bypass further model and cabinet questions, while a unique model and size answers directly',async()=>{
+ const empty=ledDatabase('ksa',data=>{data.matrix_models=[];data.matrix_rows=[];});
+ const call=async(db,messages)=>runAssistant(context(db.client),messages,'test-key',empty.client,async()=>Response.json({output:[{
+  type:'function_call',name:'inventory_search',arguments:JSON.stringify({query:'LED 2.9',kind:'led_screen',display:'summary',metric:'available',start:null,end:null,focus:null}),call_id:'led',
+ }]}));
+ const db=ledDatabase();
+ const first=await call(db,[message('LED 2.9')]);assert.match(first.text,/^Which LED model: Absen PL 2.9 Outdoor or hilights P2.9\?$/);
+ const all=await call(db,[message('LED 2.9'),{role:'assistant',content:first.text},message('both')]);
+ assert.match(all.text,/1175 cab \/ 443.75 sqm available/);assert.match(all.text,/476 cab \/ 119 sqm available/);assert.ok(!all.text.includes('?'));
+ const unique=ledDatabase('dubai',data=>{data.matrix_rows=data.matrix_rows.filter(row=>row.id===id(23));});
+ const reply=await call(unique,[message('LED 2.9')]);assert.match(reply.text,/hilights P2.9 476 cab/);assert.ok(!reply.text.includes('?'));
+ const size=await call(db,[message('PL2.9 total')]);assert.match(size.text,/^Cabinet size for Absen PL 2.9 Outdoor:/);
+ const combined=await call(db,[message('PL2.9 total'),{role:'assistant',content:size.text},message('all sizes')]);
+ assert.match(combined.text,/1300 cab \/ 500 sqm total/);assert.ok(!combined.text.includes('?'));
 });
 test('model totals stay separate across branch and duplicate labels; events use their own cabinet areas',async()=>{
  const primary=ledDatabase('dubai',data=>{

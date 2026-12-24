@@ -1,5 +1,6 @@
 import type { AssistantStock } from "@/lib/assistantTypes";
 import type { StockAnswerOptions } from "./assistantEquipmentQuery";
+import { assistantTrussReply } from "./assistantTrussReply";
 
 type Branch = "dubai" | "ksa";
 type Entry = { rows: AssistantStock[]; name: string; branch: Branch };
@@ -33,6 +34,8 @@ function entries(group: AssistantStock[], options: StockAnswerOptions) {
 
 /** Stock replies use verified counts directly; no model-written refs or padding. */
 export function compactAssistantStock(rows: AssistantStock[], focus: Branch, showDates = false, labelFocus = false, options: StockAnswerOptions = {}) {
+  const truss = assistantTrussReply(rows, focus, showDates, options);
+  if (truss !== null) return truss;
   const groups = new Map<string, AssistantStock[]>();
   for (const row of rows) {
     const group = key(row);

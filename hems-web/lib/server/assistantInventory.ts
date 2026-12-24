@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { AssistantStock } from "@/lib/assistantTypes";
 import { stockCabinetArea } from "@/lib/inventoryStockData";
 import { dailyDate } from "@/lib/calendarDailySchedule";
-import { cabinetSizeKey, equipmentSearchQuery, equipmentTokenMatches, normalizeEquipment, type StockSearchOptions } from "./assistantEquipmentQuery";
+import { cabinetSizeKey, equipmentSearchQuery, equipmentTokenMatches, normalizeEquipment, trussSection, type StockSearchOptions } from "./assistantEquipmentQuery";
 
 type Row = Record<string, any>;
 export type InventoryChoice = {
@@ -81,6 +81,11 @@ export class AssistantInventory {
       const sub = subcategories.get(id), cat = sub && categories.get(sub.category_id);
       return sub && cat ? { sub, cat, metadata: { category: cat.slug, subcategory: sub.slug } } : null;
     };
+    const equipmentKind = (name: string, sub: Row): Pick<AssistantStock, "kind" | "linear"> => {
+      const text = normalizeEquipment(sub.slug + " " + sub.name);
+      return /\btruss(?:es)?\b/.test(text) && !/\baccessor/.test(text)
+        ? { kind: "truss", linear: trussSection(name) } : { kind: "equipment" };
+    };
     const available = (type: string, id: string, field = "available") => {
       const value = plans.get(type + ":" + id)?.[field];
       // Missing planner records are never interpreted as available stock.
@@ -96,7 +101,7 @@ export class AssistantInventory {
       }).sort((a, b) => a.id.localeCompare(b.id));
       choices.push({
         recordType: "item", recordId: item.id, parentId: null, block: item.fixture_type || null,
-        stock: { ref: "item:" + item.id, name: item.name, kind: "equipment", category: place.cat.name + " / " + place.sub.name,
+        stock: { ref: "item:" + item.id, name: item.name, ...equipmentKind(item.name, place.sub), category: place.cat.name + " / " + place.sub.name,
           total: units.length, available: units.reduce((n, unit) => n + unit.available, 0),
           physicalAvailable: units.reduce((n, unit) => n + unit.physical, 0),
           inUse: units.filter(unit => unit.status === "in_use").length,
@@ -108,7 +113,7 @@ export class AssistantInventory {
       const place = location(model.subcategory_id);if (!place || place.sub.type === "led_screen_units" || model.item_type === "cable") continue;
       choices.push({
         recordType: "matrix_model", recordId: model.id, parentId: null, block: model.block_name || null, units: [],
-        stock: { ref: "matrix_model:" + model.id, name: model.name, kind: "equipment", category: place.cat.name + " / " + place.sub.name,
+        stock: { ref: "matrix_model:" + model.id, name: model.name, ...equipmentKind(model.name, place.sub), category: place.cat.name + " / " + place.sub.name,
           total: number(model.total_qty), available: available("matrix_model", model.id),
           physicalAvailable: available("matrix_model", model.id, "physical_available"),
           inUse: number(model.in_use_qty), maintenance: number(model.maintenance_qty), unit: "pcs" },
@@ -123,7 +128,7 @@ export class AssistantInventory {
       const label = led ? [row.cabinet_model, row.size].filter(Boolean).join(" · ") : row.cable_length;
       const stock: AssistantStock = {
         ref: "matrix_row:" + row.id, name: model.name + (label ? " - " + label : ""), category: place.cat.name + " / " + place.sub.name,
-        kind: led ? "led_screen" : model.item_type === "cable" ? "cable" : "equipment",
+        ...(led ? { kind: "led_screen" as const } : model.item_type === "cable" ? { kind: "cable" as const } : equipmentKind(model.name + (label ? " - " + label : ""), place.sub)),
         modelName: model.name, modelRef: "matrix_model:" + parentId, ...(led ? { cabinetSize: row.size || "" } : {}),
         total: count, available: available("matrix_row", row.id), physicalAvailable: available("matrix_row", row.id, "physical_available"),
         inUse: number(row.in_use_qty), maintenance: number(row.maintenance_qty), unit: led ? "cab" : "pcs",

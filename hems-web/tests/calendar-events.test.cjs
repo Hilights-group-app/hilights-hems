@@ -208,20 +208,19 @@ test('late editor reads after account change or a newer selection cannot overwri
 
 function section(source,from,to){const start=source.indexOf(from),end=source.indexOf(to,start+from.length);assert.ok(start>=0&&end>start);return source.slice(start,end);}
 const sidebar=read('components/EquipmentListsSidebar.tsx');
-test('Create List has no calendar picker, selected-event state or automatic event prefill',()=>{
- assert.doesNotMatch(sidebar,/CalendarEventPicker|chooseCalendarEvent|calendarEventListFields|setCalendarEvent|calendar_event_id/);
- assert.match(sidebar,/form\.eventName/);assert.match(sidebar,/form\.clientCompany/);assert.match(sidebar,/form\.setupDate/);assert.match(sidebar,/form\.pickupDate/);
+test('Local Event creation requires a current Calendar selection and preserves manual fields for other list types',()=>{
+ assert.match(sidebar,/CalendarEventPicker[\s\S]*?upcomingOnly required/);assert.match(sidebar,/chooseCalendarEvent/);assert.match(sidebar,/calendar_event_id:calendarEvent/);
+ assert.match(sidebar,/calendarUpcomingListFields/);assert.match(sidebar,/Video list \/ Lighting list/);assert.match(sidebar,/form\.clientCompany/);assert.match(sidebar,/form\.pickupDate/);
 });
-test('actual Create List always uses manual fields and never writes a calendar link, even with stale selection',async()=>{
- for(const type of ['local_event','dry_hire','transfer_out'])for(const linked of [false,true]){
+test('non-Local Create List keeps manual fields and ignores a stale Calendar selection',async()=>{
+ for(const type of ['dry_hire','transfer_out'])for(const linked of [false,true]){
   const payloads=[];const form={clientCompany:'Eventum',eventName:'DWTC',venue:'Hall 1',notes:'',pickupDate:'2026-12-06',returnDate:'2026-12-13',setupDate:'2026-12-06',dismantlingDate:'2026-12-13',transferLocationCode:'KSA',otherLocation:'',loadingDate:'2026-12-05',receivingDate:'',purpose:'',assignedTo:'',repairCompany:'',maintenanceSendDate:''};
-  const deps={selectedType:type,canCreateLists:true,canManageLists:true,canCreateMaintenance:true,saving:false,validateForm:()=>'',currentUserId:'owner',getUserId:()=> 'owner',getUserName:()=> 'Bechir',calendarEvent:linked?event():null,form,locations:[],LIST_SELECT:'existing selection',EMPTY_FORM:{},
+  const deps={selectedType:type,canCreateLists:true,canManageLists:true,canCreateMaintenance:true,saving:false,createBusy:{current:false},validateForm:()=>'',currentUserId:'owner',getUserId:()=> 'owner',getUserName:()=> 'Bechir',branch:'dubai',workspaceBranch:()=> 'dubai',emptyBranchForm:()=>({}),calendarEvent:linked?event():null,form,locations:[],LIST_SELECT:'existing selection',EMPTY_FORM:{},
    supabase:{from:table=>({insert:payload=>{assert.equal(table,'equipment_lists');payloads.push(payload);return{select:()=>({single:async()=>({data:{id:'new-list',status:'draft'},error:null})})};}})},
-   setSaving(){},setError(){},setLists(){},chooseActiveList(){},setCreateOpen(){},setSelectedType(){},setForm(){},setCalendarEvent(){},window:{dispatchEvent(){}},CustomEvent:class{},EQUIPMENT_LISTS_EVENT:'lists-change',console};
+   setSaving(){},setError(){},setLists(){},chooseActiveList(){},setCreateOpen(){},setSelectedType(){},setForm(){},setCalendarSelection(){},window:{dispatchEvent(){}},CustomEvent:class{},EQUIPMENT_LISTS_EVENT:'lists-change',console};
   const create=new Function(...Object.keys(deps),stripTypeScriptTypes(section(sidebar,'  async function createList()', '\n  if (!mounted)'),{mode:'strip'})+';return createList;')(...Object.values(deps));
   await create();assert.equal(payloads.length,1);assert.equal(payloads[0].status,'draft');assert.equal('calendar_event_id' in payloads[0],false);
   if(type==='dry_hire'){assert.equal(payloads[0].client_company,'Eventum');assert.equal(payloads[0].pickup_date,'2026-12-06');}
-  if(type==='local_event'){assert.equal(payloads[0].event_name,'DWTC');assert.equal(payloads[0].venue,'Hall 1');assert.equal(payloads[0].setup_date,'2026-12-06');}
  }
 });
 test('schedule route alone replaces the normal sidebars; calendar typography is smaller and day agenda is not inline',()=>{
@@ -242,7 +241,7 @@ test('SQL is additive and never rewrites existing stock, RLS or dispatch/reserva
 function picker(options={}){
  const h=harness(),win={...emitter(),setTimeout,clearTimeout},calls=[],chosen=[];let owner='owner';
  const client={from(table){const call={table,methods:[]};calls.push(call);const q=new Proxy({}, {get(_,name){return(...args)=>{call.methods.push([name,...args]);if(name==='abortSignal')return options.read?options.read(call,calls.length):Promise.resolve({data:[event()],error:null});return q;};}});return q;}};
- const Component=compile('components/CalendarEventPicker.tsx',{react:h.react,'react/jsx-runtime':{jsx,jsxs:jsx},'lucide-react':new Proxy({}, {get:(_,name)=>name}),'@/lib/supabase/client':{createClient:()=>client},'@/lib/authStore':{getUserId:()=>owner},'@/lib/offline':{isOffline:()=>false},'@/lib/calendarEvents':events,'@/lib/eventSchedule':schedule},{window:win}).default;
+ const Component=compile('components/CalendarEventPicker.tsx',{react:h.react,'react/jsx-runtime':{jsx,jsxs:jsx},'lucide-react':new Proxy({}, {get:(_,name)=>name}),'@/lib/supabase/client':{createClient:()=>client},'@/lib/authStore':{getUserId:()=>owner},'@/lib/offline':{isOffline:()=>false},'@/lib/calendarEvents':events,'@/lib/eventSchedule':schedule,'@/lib/branchScope':{workspaceBranch:()=> 'dubai'}},{window:win}).default;
  return{calls,chosen,late:h.late,render:()=>h.render(()=>Component({owner:'owner',listType:options.listType||'local_event',value:options.value||null,onChange:record=>chosen.push(record)})),owner(value){owner=value;},unmount:()=>h.unmount()};
 }
 test('real event dropdown reads only agenda metadata on demand and returns the selected event identity',async()=>{

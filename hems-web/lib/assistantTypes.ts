@@ -11,10 +11,12 @@ export type AssistantStock = {
   ref: string;
   name: string;
   category: string;
-  kind?: "led_screen" | "cable" | "equipment";
+  kind?: "led_screen" | "cable" | "equipment" | "truss";
   modelName?: string;
   modelRef?: string;
   cabinetSize?: string;
+  /** Straight truss length, read from its inventory label; null means unverified. */
+  linear?: { family: string; meters: number | null };
   total: number;
   available: number;
   physicalAvailable: number;

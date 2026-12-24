@@ -53,10 +53,11 @@ export function useCalendarEventForm(owner:string,selectedDate:string,onSaved:(e
     return !dirty||window.confirm("Discard the unsaved schedule changes?");
   }
   function newEvent() {
-    if(!canCreate)return;
-    if(!mayDiscard())return;
+    if(!canCreate)return false;
+    if(!mayDiscard())return false;
     readAbort.current?.abort();++readVersion.current;request.current=null;baseline.current=JSON.stringify(empty());
     setForm(empty());setEditor(null);setError("");setSuccess("");setUncertain(false);setBlocked(false);setLoadingEditor(false);
+    return true;
   }
   async function openEditor(eventId:string) {
     if(!owner||!mayDiscard())return;

@@ -1,15 +1,15 @@
 "use client";
 
 import { useEffect,useState } from "react";
-import { ChevronDown, Loader2, Plus, MapPin,ExternalLink } from "lucide-react";
+import { ChevronDown, Loader2, Plus, MapPin,ExternalLink,Trash2 } from "lucide-react";
 import type { useCalendarEventForm } from "@/lib/useCalendarEventForm";
 import type { CalendarEventType } from "@/lib/calendarEvents";
 import CalendarScheduleFields from "@/components/CalendarScheduleFields";
 import { calendarLocationHref,calendarMapsSearch } from "@/lib/calendarLocation";
 import styles from "./EventSchedule.module.css";
 
-export default function EventScheduleAddEvent({creator,enabled,setupNotice}: {
-  creator:ReturnType<typeof useCalendarEventForm>; enabled:boolean; setupNotice:string;
+export default function EventScheduleAddEvent({creator,enabled,setupNotice,onNew,onDelete,deleteDisabled=false}: {
+  creator:ReturnType<typeof useCalendarEventForm>; enabled:boolean; setupNotice:string; onNew?:()=>void; onDelete?:()=>void; deleteDisabled?:boolean;
 }) {
   const {form,update,saving,uncertain,editor}=creator;
   const [pendingType,setPendingType]=useState<CalendarEventType|null>(null);
@@ -17,7 +17,10 @@ export default function EventScheduleAddEvent({creator,enabled,setupNotice}: {
   const disabled=!enabled||saving||uncertain||creator.blocked||creator.loadingEditor||!creator.canEdit;
   const searchLink=calendarMapsSearch(form.venue),locationLink=calendarLocationHref(form.venue,form.location_url);
   return <section className={styles.addCard}>
-    <div className={styles.scheduleTitle}><h2>{editor?"Edit Event":"Add Event"}</h2>{editor&&creator.canCreate?<button type="button" disabled={saving||uncertain} className={styles.button} onClick={creator.newEvent}><Plus size={12} />New</button>:null}</div>
+    <div className={styles.scheduleTitle}><h2>{editor?"Edit Event":"Add Event"}</h2><div className={styles.eventActionButtons}>
+      {editor&&creator.canEdit&&onDelete?<button type="button" className={styles.deleteButton} disabled={disabled||deleteDisabled} aria-label="Delete event" title="Delete event" onClick={onDelete}><Trash2 size={13}/></button>:null}
+      {editor&&creator.canCreate?<button type="button" disabled={saving||uncertain} className={styles.button} onClick={onNew||creator.newEvent}><Plus size={12} />New</button>:null}
+    </div></div>
     <form className={styles.form} onSubmit={event=>{event.preventDefault();if(enabled)void creator.save();}}>
       <label className={styles.field}>Type<span className={styles.select}><select aria-label="Event type" value={form.type} disabled={disabled||Boolean(editor?.event.event_type)} onChange={event=>{const nextType=event.target.value as CalendarEventType;if(form.days.length){setPendingType(nextType);return;}update("type",nextType);}}><option value="" disabled>Choose type</option><option value="local_event">Local Event</option><option value="dry_hire">Dry Hire</option></select><ChevronDown size={13} aria-hidden="true" /></span></label>
       {pendingType&&!disabled?<div className={styles.typeConfirmation} role="alert"><p>Changing type clears the selected dates and timing.</p><div><button type="button" className={styles.button} onClick={()=>setPendingType(null)}>Keep current type</button><button type="button" className={styles.button} onClick={()=>{update("type",pendingType);setPendingType(null);}}>Change type</button></div></div>:null}
