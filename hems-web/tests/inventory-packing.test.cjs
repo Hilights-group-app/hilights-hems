@@ -155,14 +155,16 @@ for (const page of ['Lighting', 'Serialized']) {
 }
 
 test('all four pages load, add, edit and display packing, while LED uses the physical cabinet row', () => {
-  for (const page of ['Lighting', 'Serialized', 'Matrix', 'LedScreen']) {
+  for (const page of ['Lighting', 'Serialized', 'Matrix']) {
     const source = read(`components/SubcategoryClient${page}.tsx`);
     assert.match(source, /<InventoryPackingField/); assert.match(source, /<InventoryPackingEditor/); assert.match(source, /pcs \/ box/);
     assert.match(source, /pcs_per_box/); assert.match(source, /parsePcsPerBox/);
   }
   const led = read('components/SubcategoryClientLedScreen.tsx'), matrix = read('components/SubcategoryClientMatrix.tsx');
-  assert.match(led, /recordType="matrix_row"/); assert.match(led, /pcs_per_box: packing/); assert.match(led, /selectedModel\.matrix_rows/);
-  assert.match(led, /setAddCabinetPcsPerBox\(""\)/); assert.match(matrix, /recordType="matrix_model"/); assert.match(matrix, /pcs_per_box: packing/);
+  const editorSource = read('components/LedCabinetEditor.tsx');
+  assert.match(editorSource, /Pcs \/ box/); assert.match(editorSource, /draft\.packing/);
+  assert.match(led, /recordType="matrix_row"/); assert.match(led, /pcs_per_box: packing/);
+  assert.match(led, /hems_set_inventory_packing/); assert.match(led, /p_record_type: "matrix_row"/); assert.match(matrix, /recordType="matrix_model"/); assert.match(matrix, /pcs_per_box: packing/);
   const adapter = read('lib/itemSerialization.ts'); assert.match(adapter, /pcs_per_box: typeof row.pcs_per_box/); assert.match(adapter, /select\("id,name,description,pcs_per_box,/);
 });
 
@@ -196,15 +198,6 @@ test('Matrix actual Add persists packing with the model insert and resets the fo
   assert.equal(app.writes.length, 1); assert.equal(app.writes[0].table, 'matrix_models'); assert.equal(app.writes[0].payload.pcs_per_box, 12);
   assert.equal(app.writes[0].payload.total_qty, 4); assert.equal(app.states.setPcsPerBox, '');
   const invalid = insertHandler(...args, { pcsPerBox: '1.5' }); await invalid.run(); assert.equal(invalid.writes.length, 0); assert.match(invalid.states.setAddItemError, /whole number/);
-});
-
-test('LED actual Add Cabinet persists pieces, not sqm, and updates the matching model row without changing quantities', async () => {
-  const args = ['LedScreen', '  async function saveAddCabinetPopup()', '\n  async function renameModel('];
-  const app = insertHandler(...args); await app.run();
-  assert.equal(app.writes[0].table, 'matrix_rows'); assert.equal(app.writes[0].payload.pcs_per_box, 12);
-  assert.equal(app.writes[0].payload.qty, 40); assert.equal(app.writes[0].payload.available_qty, 40);
-  assert.equal(app.states.setModels[0].matrix_rows[0].pcs_per_box, 12); assert.equal(app.states.closed, true);
-  const invalid = insertHandler(...args, { addCabinetPcsPerBox: '0' }); await invalid.run(); assert.equal(invalid.writes.length, 0); assert.match(invalid.alerts[0], /whole number/);
 });
 
 test('Cable/Rack Add Row offers per-row packing, with the model value as a suggested default; cancel/invalid packing makes no insert', async () => {

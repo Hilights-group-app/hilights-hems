@@ -1,17 +1,17 @@
 "use client";
-import { useCompanyInventoryTotals } from "@/lib/useCompanyInventoryTotals";
+import { ledInventoryView, ledCabinetEnvironment, type LedGrouping,type LedEnvironment } from "@/lib/ledInventoryView";
+import { useCompanyInventoryTotals, refreshCompanyInventoryTotals } from "@/lib/useCompanyInventoryTotals";
 import InventoryStockCard from "@/components/InventoryStockCard";
 import ReservedStockBadge, { ReservationReadStatus, ReservedForStock } from "@/components/ReservedStockBadge";
 
 import { uploadEquipmentPhoto as uploadPhoto } from "@/lib/imageUploads";
-import InventoryDescriptionEditor from "@/components/InventoryDescriptionEditor";
-import InventoryPackingEditor, { InventoryPackingField } from "@/components/InventoryPackingEditor";
+import LedCabinetEditor from "@/components/LedCabinetEditor";
+import { emptyLedCabinetDraft, ledModelFields, ledModelNameForSave, ledWholeQuantity, ledCabinetPatch, cleanLedText, type LedCabinetDraft } from "@/lib/ledCabinetTools";
 import { parsePcsPerBox } from "@/lib/inventoryPacking";
 
 import { usePendingReservations } from "@/lib/usePendingReservations";
 import InventoryRouteLoading from "@/components/InventoryRouteLoading";
 
-import KsaStockLink from "@/components/KsaStockLink";
 import InventoryQuantitySummary from "@/components/InventoryQuantitySummary";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -27,7 +27,7 @@ import {
   getUserId,
 } from "@/lib/authStore";
 import { logActivity } from "@/lib/activityStore";
-import { ChevronDown, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import EquipmentListQuantityPicker from "@/components/EquipmentListQuantityPicker";
 import {
   ACTIVE_EQUIPMENT_LIST_EVENT,
@@ -94,7 +94,6 @@ type OnlineImage = {
 
 type PhotoTarget =
   | { type: "new" }
-  | { type: "addCabinet" }
   | { type: "row"; rowId: string };
 
 type ActiveAllocation = {
@@ -169,17 +168,6 @@ function parseLedName(name: string): ParsedLedName {
     brand: normalizeText(clean.slice(0, firstSpace)),
     model: normalizeText(clean.slice(firstSpace + 1)),
   };
-}
-
-function buildLedName(brand: string, model: string) {
-  const b = normalizeText(brand);
-  const m = normalizeText(model);
-
-  if (!b && !m) return "";
-  if (!m) return b;
-  if (!b) return m;
-
-  return `${b} - ${m}`;
 }
 
 function rowAvailableFromTotal(
@@ -471,10 +459,11 @@ export default function SubcategoryClientLedScreen({
   }, [pathname]);
 
   const newPhotoFileRef = useRef<HTMLInputElement | null>(null);
-  const addCabinetPhotoFileRef = useRef<HTMLInputElement | null>(null);
   const rowPhotoFileRef = useRef<HTMLInputElement | null>(null);
 
   const [models, setModels] = useState<MatrixModel[]>([]);
+  const [ledGrouping,setLedGrouping]=useState<LedGrouping>("pitch");
+  const [ledEnvironment,setLedEnvironment]=useState<LedEnvironment>("all");
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -484,26 +473,13 @@ export default function SubcategoryClientLedScreen({
     categoryId ?? null
   );
 
-  const [brand, setBrand] = useState("");
-  const [model, setModel] = useState("");
-  const [description, setDescription] = useState("");
-  const [cabinetSize, setCabinetSize] = useState("");
-  const [totalQtyInput, setTotalQtyInput] = useState(0);
   const [newPhoto, setNewPhoto] = useState<string | null>(null);
-
-  const [openModelId, setOpenModelId] = useState<string | null>(null);
-
   const [addingModelId, setAddingModelId] = useState<string | null>(null);
-  const [addCabinetSize, setAddCabinetSize] = useState("");
-  const [addCabinetModel, setAddCabinetModel] = useState("");
-  const [addCabinetQty, setAddCabinetQty] = useState(0);
-  const [addCabinetPcsPerBox, setAddCabinetPcsPerBox] = useState("");
-  const [addCabinetPhoto, setAddCabinetPhoto] = useState<string | null>(null);
-  const [savingAddCabinet, setSavingAddCabinet] = useState(false);
-
-  const [addPhotoMenuOpen, setAddPhotoMenuOpen] = useState(false);
-  const [addCabinetPhotoMenuOpen, setAddCabinetPhotoMenuOpen] = useState(false);
-  const [rowPhotoMenuId, setRowPhotoMenuId] = useState<string | null>(null);
+  const [newFormVersion, setNewFormVersion] = useState(0);
+  const [editPhotos, setEditPhotos] = useState<Record<string, string | null>>({});
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [desktopTools, setDesktopTools] = useState(false);
+  const editorBusy = useRef(false);
   const [photoTarget, setPhotoTarget] = useState<PhotoTarget | null>(null);
 
   const [searchPanelOpen, setSearchPanelOpen] = useState(false);
@@ -512,9 +488,6 @@ export default function SubcategoryClientLedScreen({
   const [searchingImages, setSearchingImages] = useState(false);
   const [sidebarTarget, setSidebarTarget] = useState<HTMLElement | null>(null);
   const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
-  const [selectedModelId, setSelectedModelId] = useState<string | null>(null);
-  const [selectedModelBrand, setSelectedModelBrand] = useState("");
-  const [selectedModelName, setSelectedModelName] = useState("");
   const [mobileAddOpen, setMobileAddOpen] = useState(false);
   const [activeEquipmentList, setActiveEquipmentList] =
     useState<EquipmentList | null>(null);
@@ -539,9 +512,6 @@ export default function SubcategoryClientLedScreen({
     return null;
   }, [models, selectedRowId]);
 
-  const selectedModel =
-    models.find((currentModel) => currentModel.id === selectedModelId) ?? null;
-
   const activeDraftList = activeEquipmentList;
 
   function rowAllocatedQuantity(rowId: string) {
@@ -553,20 +523,10 @@ export default function SubcategoryClientLedScreen({
   }
 
   useEffect(() => {
-    const parsed = parseLedName(selectedModel?.name ?? "");
-    setSelectedModelBrand(parsed.brand);
-    setSelectedModelName(parsed.model);
-  }, [selectedModelId, selectedModel?.name]);
-
-  useEffect(() => {
-    if (selectedModelId || selectedRowId || photoTarget?.type !== "row") return;
-
-    setSearchPanelOpen(false);
-    setImageResults([]);
-    setImageSearch("");
-    setSearchingImages(false);
-    setPhotoTarget(null);
-  }, [selectedModelId, selectedRowId, photoTarget?.type]);
+    if (selectedRowId || photoTarget?.type !== "row") return;
+    setSearchPanelOpen(false); setImageResults([]); setImageSearch("");
+    setSearchingImages(false); setPhotoTarget(null);
+  }, [selectedRowId, photoTarget?.type]);
 
   async function resolveCategoryId(subId: string) {
     if (categoryId) {
@@ -914,6 +874,7 @@ export default function SubcategoryClientLedScreen({
   useEffect(() => {
     function syncSidebarTarget() {
       const nextTarget = document.getElementById("right-sidebar-actions");
+      setDesktopTools(document.documentElement.dataset.hemsLayout === "desktop");
       setSidebarTarget((current) =>
         current === nextTarget ? current : nextTarget
       );
@@ -922,29 +883,20 @@ export default function SubcategoryClientLedScreen({
     syncSidebarTarget();
     const observer = new MutationObserver(syncSidebarTarget);
     observer.observe(document.body, { childList: true, subtree: true });
-    return () => observer.disconnect();
+    const layoutObserver = new MutationObserver(syncSidebarTarget);
+    layoutObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-hems-layout"] });
+    return () => { observer.disconnect(); layoutObserver.disconnect(); };
   }, []);
 
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
       const target = e.target as HTMLElement;
-      const addMenu = document.getElementById("led-add-photo-menu");
-      const addCabinetMenu = document.getElementById("led-add-cabinet-photo-menu");
-      const rowMenu = target.closest("[data-led-photo-menu='true']");
       const keepsSelection = target.closest(
-        "[data-led-model-select='true'], [data-led-cabinet-row='true'], [data-led-sidebar-tools='true'], [data-mobile-led-tools='true']"
+        "[data-led-cabinet-row='true'], [data-led-sidebar-tools='true'], [data-mobile-led-tools='true']"
       );
-
-      if (addMenu && !addMenu.contains(target)) setAddPhotoMenuOpen(false);
-      if (addCabinetMenu && !addCabinetMenu.contains(target)) {
-        setAddCabinetPhotoMenuOpen(false);
-      }
-      if (!rowMenu) setRowPhotoMenuId(null);
-
       if (!keepsSelection) {
         window.setTimeout(() => {
-          setSelectedModelId(null);
-          setSelectedRowId(null);
+          if (!editorBusy.current) { setSelectedRowId(null); setEditPhotos({}); }
         }, 0);
       }
     }
@@ -957,52 +909,11 @@ export default function SubcategoryClientLedScreen({
     return models.map((m) => ({ ...m, parsed: parseLedName(m.name) }));
   }, [models]);
 
-  const brandSuggestions = useMemo(() => {
-    const list = Array.from(
-      new Set(parsedModels.map((m) => m.parsed.brand).filter(Boolean))
-    ).sort() as string[];
-    const q = normalizeText(brand).toLowerCase();
-    if (!q) return list;
-    return list.filter((x) => x.toLowerCase().includes(q));
-  }, [parsedModels, brand]);
+  const ledView=useMemo(()=>ledInventoryView(parsedModels,ledGrouping,ledEnvironment),[parsedModels,ledGrouping,ledEnvironment]);
 
-  const modelSuggestions = useMemo(() => {
-    const currentBrand = normalizeText(brand).toLowerCase();
-    const source = parsedModels.filter(
-      (m) => !currentBrand || m.parsed.brand.toLowerCase() === currentBrand
-    );
-    const list = Array.from(new Set(source.map((m) => m.parsed.model).filter(Boolean))).sort() as string[];
-    const q = normalizeText(model).toLowerCase();
-    if (!q) return list;
-    return list.filter((x) => x.toLowerCase().includes(q));
-  }, [parsedModels, brand, model]);
-
-  const cabinetSuggestions = useMemo(() => {
-    const currentBrand = normalizeText(brand).toLowerCase();
-    const currentModel = normalizeText(model).toLowerCase();
-
-    const matchedModels = parsedModels.filter((m) => {
-      const brandOk = !currentBrand || m.parsed.brand.toLowerCase() === currentBrand;
-      const modelOk = !currentModel || m.parsed.model.toLowerCase() === currentModel;
-      return brandOk && modelOk;
-    });
-
-    const list = Array.from(
-      new Set(
-        matchedModels.flatMap((m) =>
-          (m.matrix_rows ?? []).map((r) => normalizeText(r.size)).filter(Boolean)
-        )
-      )
-    ).sort() as string[];
-
-    const q = normalizeText(cabinetSize).toLowerCase();
-    if (!q) return list;
-    return list.filter((x) => x.toLowerCase().includes(q));
-  }, [parsedModels, brand, model, cabinetSize]);
-
-  const ledSearchName = useMemo(() => {
-    return `${brand} ${model} ${cabinetSize}`.trim();
-  }, [brand, model, cabinetSize]);
+  const brandSuggestions = [...new Set(models.map(m => ledModelFields(m.name).brand))].sort();
+  const modelSuggestions = [...new Set(models.map(m => ledModelFields(m.name).model))].sort();
+  const cabinetSuggestions = [...new Set(models.flatMap(m => (m.matrix_rows ?? []).map(row => row.size)))].sort();
 
   async function applyPhotoToTarget(target: PhotoTarget, imageUrl: string) {
     if (target.type === "new") {
@@ -1012,43 +923,8 @@ export default function SubcategoryClientLedScreen({
       return;
     }
 
-    if (target.type === "addCabinet") {
-      setAddCabinetPhoto(imageUrl);
-      return;
-    }
-
-    const rowId = target.rowId;
-    const targetModel = models.find((model) =>
-      (model.matrix_rows ?? []).some((row) => row.id === rowId)
-    );
-    const targetRow = targetModel?.matrix_rows?.find((row) => row.id === rowId);
-
-    const { error } = await supabase
-      .from("matrix_rows")
-      .update({ photo_data: imageUrl })
-      .eq("id", rowId);
-
-    if (error) {
-      alert(error.message || "Failed to update photo");
-      return;
-    }
-
-    setModels((prev) =>
-      prev.map((m) => ({
-        ...m,
-        matrix_rows: (m.matrix_rows ?? []).map((r) =>
-          r.id === rowId ? { ...r, photo_data: imageUrl } : r
-        ),
-      }))
-    );
-    setSaveMsg("Photo updated");
-    setTimeout(() => setSaveMsg(""), 1500);
-
-    await logActivity({
-      title: `updated an LED cabinet photo`,
-      message: `${targetModel?.name || "LED Screen"} — ${targetRow?.size || "cabinet"}`,
-      link: getReportHref(rowId),
-    });
+    setEditPhotos(current => ({ ...current, [target.rowId]: imageUrl }));
+    setSaveMsg("Photo selected — save changes to apply");
   }
 
   async function onPickPhotoFile(e: React.ChangeEvent<HTMLInputElement>) {
@@ -1059,6 +935,7 @@ export default function SubcategoryClientLedScreen({
     if (!f || !target) return;
 
     try {
+      setUploadingPhoto(true);
       setSaveMsg("Uploading photo...");
       const imageUrl = await uploadPhoto(f);
       await applyPhotoToTarget(target, imageUrl);
@@ -1067,14 +944,12 @@ export default function SubcategoryClientLedScreen({
       setSaveMsg("");
     } finally {
       setPhotoTarget(null);
-      setRowPhotoMenuId(null);
-      setAddPhotoMenuOpen(false);
-      setAddCabinetPhotoMenuOpen(false);
+      setUploadingPhoto(false);
     }
   }
 
   async function searchOnlineImages(customQuery?: string) {
-    const q = (customQuery || imageSearch || ledSearchName).trim();
+    const q = (customQuery || imageSearch).trim();
 
     if (!q) {
       alert("Write item name first");
@@ -1120,6 +995,8 @@ export default function SubcategoryClientLedScreen({
 
     if (!fallbackUrl || !sourceUrl || !photoTarget) return;
 
+    const target = photoTarget;
+    setUploadingPhoto(true);
     setSaveMsg("Preparing photo...");
 
     let finalImageUrl = fallbackUrl;
@@ -1149,342 +1026,147 @@ export default function SubcategoryClientLedScreen({
       finalImageUrl = fallbackUrl;
     }
 
-    await applyPhotoToTarget(photoTarget, finalImageUrl);
+    await applyPhotoToTarget(target, finalImageUrl);
+    setUploadingPhoto(false);
 
     setPhotoTarget(null);
-    setRowPhotoMenuId(null);
     setSearchPanelOpen(false);
     setImageResults([]);
     setSaveMsg("Online photo selected");
     setTimeout(() => setSaveMsg(""), 1500);
   }
 
-  function startSearchForNewPhoto() {
-    setPhotoTarget({ type: "new" });
-    setAddPhotoMenuOpen(false);
-    setImageSearch(ledSearchName);
-    setSearchPanelOpen(true);
-    setTimeout(() => void searchOnlineImages(ledSearchName), 50);
+  function startPhotoSearch(target: PhotoTarget, query: string) {
+    setPhotoTarget(target); setImageSearch(query); setSearchPanelOpen(true);
+    void searchOnlineImages(query);
   }
 
-  function startSearchForAddCabinetPhoto() {
-    const currentModel = models.find((m) => m.id === addingModelId);
-    const parsed = currentModel ? parseLedName(currentModel.name) : { brand, model };
-    const rowSearch = `${parsed.brand} ${parsed.model} ${addCabinetSize} ${addCabinetModel} LED cabinet`.trim();
-
-    setPhotoTarget({ type: "addCabinet" });
-    setAddCabinetPhotoMenuOpen(false);
-    setImageSearch(rowSearch);
-    setSearchPanelOpen(true);
-    setTimeout(() => void searchOnlineImages(rowSearch), 50);
+  function startAddCabinet(modelId: string) {
+    if (editorBusy.current) return;
+    setSelectedRowId(null); setAddingModelId(modelId); setNewPhoto(null);
+    setSearchPanelOpen(false); setPhotoTarget(null); setMobileAddOpen(true);
+    setNewFormVersion(v => v + 1);
   }
 
-  function startSearchForRowPhoto(row: MatrixRow) {
-    const rowSearch = `${row.size} ${row.cabinet_model || ""} LED cabinet`.trim();
-    setPhotoTarget({ type: "row", rowId: row.id });
-    setRowPhotoMenuId(null);
-    setImageSearch(rowSearch);
-    setSearchPanelOpen(true);
-    setTimeout(() => void searchOnlineImages(rowSearch), 50);
+  function draftForCabinet(parent?: MatrixModel, row?: MatrixRow): LedCabinetDraft {
+    const identity = ledModelFields(parent?.name || "");
+    return {
+      ...emptyLedCabinetDraft, ...identity,
+      environment: parent ? ledCabinetEnvironment(parent, row || { id: "new" }) : "unknown",
+      size: row?.size || "", cabinetType: row?.cabinet_model || "",
+      quantity: row ? String(row.qty) : "", packing: String(row?.pcs_per_box ?? ""),
+      description: parent?.description || "",
+    };
   }
 
-  async function addLedScreen() {
-    if (!editable) {
-      setErrorMsg("You do not have permission to edit inventory.");
-      return;
+  const CABINET_SELECT = "id, model_id, size, cabinet_model, pcs_per_box, qty, available_qty, in_use_qty, maintenance_qty, in_ksa_qty, photo_data, sort_order";
+
+  async function saveCabinet(draft: LedCabinetDraft, photo: string | null) {
+    if (!editable || !canEditInventory()) throw new Error("You do not have permission to edit inventory.");
+    if (editorBusy.current) throw new Error("Wait for the current save to finish.");
+    const selected = selectedCabinetInfo;
+    if (!selected) throw new Error("Select a cabinet first.");
+    const { model: parent, row } = selected;
+    const name = ledModelNameForSave(draft, { name: parent.name, environment: ledCabinetEnvironment(parent, row) });
+    const packing = parsePcsPerBox(draft.packing);
+    const active = rowAllocatedQuantity(row.id);
+    const patch = ledCabinetPatch(row, draft, packing, photo, active + existingMovementQuantity(row, active));
+    const { pcs_per_box: packingChange, ...rowPatch } = patch;
+    const description = draft.description.trim() || null;
+    const modelPatch: { name?: string; description?: string | null } = {};
+    if (name !== parent.name) modelPatch.name = name;
+    if (description !== (parent.description || null)) modelPatch.description = description;
+    if (modelPatch.name && models.some(m => m.id !== parent.id && cleanLedText(m.name).toLowerCase() === cleanLedText(name).toLowerCase())) {
+      throw new Error("This LED model already exists. Select its cabinet instead.");
     }
-
-    setErrorMsg(null);
-
-    if (!subcategoryId) {
-      setErrorMsg("Subcategory is not ready yet.");
-      return;
-    }
-
-    const cleanBrand = normalizeText(brand);
-    const cleanModel = normalizeText(model);
-
-    if (!cleanBrand) return setErrorMsg("Please enter brand name.");
-    if (!cleanModel) return setErrorMsg("Please enter model / pixel pitch.");
-
-    const fullName = buildLedName(cleanBrand, cleanModel);
-    const existingModel = parsedModels.find(
-      (m) =>
-        normalizeText(m.parsed.brand).toLowerCase() === cleanBrand.toLowerCase() &&
-        normalizeText(m.parsed.model).toLowerCase() === cleanModel.toLowerCase()
-    );
-
-    if (existingModel) {
-      setSaveMsg("LED screen model already exists");
-      setOpenModelId(existingModel.id);
-      setTimeout(
-        () => setSaveMsg((prev) => (prev === "LED screen model already exists" ? "" : prev)),
-        1500
-      );
-      return;
-    }
-
-    setSubmitting(true);
-
+    editorBusy.current = true; setSubmitting(true);
+    let savedRow: MatrixRow = row;
+    let modelSaved = false;
     try {
-      const catId = resolvedCategoryId ?? (await resolveCategoryId(subcategoryId));
-
-      const { data: created, error } = await supabase
-        .from("matrix_models")
-        .insert({
-          category_id: catId,
-          subcategory_id: subcategoryId,
-          name: fullName,
-          description: description.trim() || null,
-        })
-        .select("id, category_id, subcategory_id, name, description, created_at")
-        .single();
-
-      if (error || !created) {
-        setErrorMsg(error?.message || "Failed to add LED screen model.");
-        return;
+      // A stock edit must match the stock last shown; never clear movement counters.
+      if (Object.keys(rowPatch).length) {
+        const result = await supabase.from("matrix_rows").update(rowPatch).eq("id", row.id)
+          .eq("qty", row.qty).eq("in_use_qty", row.in_use_qty).eq("in_ksa_qty", row.in_ksa_qty)
+          .eq("maintenance_qty", row.maintenance_qty).select(CABINET_SELECT).maybeSingle();
+        if (result.error) throw new Error(result.error.message);
+        if (!result.data) throw new Error("Stock changed. Reopen this cabinet before saving.");
+        savedRow = result.data as MatrixRow;
+        setModels(current => current.map(m => m.id === parent.id ? { ...m, matrix_rows: (m.matrix_rows || []).map(r => r.id === row.id ? savedRow : r) } : m));
       }
-
-      const newModel = { ...(created as MatrixModel), matrix_rows: [] };
-
-      setModels((prev) => [newModel, ...prev]);
-      setOpenModelId(created.id);
-      setBrand("");
-      setModel("");
-      setDescription("");
-      setSaveMsg("LED screen model added");
-      setTimeout(
-        () => setSaveMsg((prev) => (prev === "LED screen model added" ? "" : prev)),
-        1500
-      );
-
-      await logActivity({
-        title: `added LED model ${fullName}`,
-        message: "A new LED screen model was added",
-        link: pathname,
-      });
-
-      void loadModels(subcategoryId);
-    } catch (e: any) {
-      setErrorMsg(e?.message || "Failed to add LED screen model.");
-    } finally {
-      setSubmitting(false);
-    }
+      if (packingChange !== undefined) {
+        const result = await supabase.rpc("hems_set_inventory_packing", {
+          p_record_type: "matrix_row", p_record_id: row.id, p_pcs_per_box: packing,
+        });
+        if (result.error) throw new Error(result.error.message);
+        if (result.data?.id !== row.id || result.data?.pcs_per_box !== packing) throw new Error("Packing save could not be verified. Reopen the cabinet.");
+        savedRow = { ...savedRow, pcs_per_box: packing };
+        setModels(current => current.map(m => m.id === parent.id ? { ...m, matrix_rows: (m.matrix_rows || []).map(r => r.id === row.id ? savedRow : r) } : m));
+      }
+      if (Object.keys(modelPatch).length) {
+        const result = await supabase.from("matrix_models").update(modelPatch).eq("id", parent.id).eq("name", parent.name).select("id").maybeSingle();
+        if (result.error) throw new Error(result.error.message);
+        if (!result.data) throw new Error("Model changed. Reopen this cabinet before saving.");
+        modelSaved = true;
+        setModels(current => current.map(m => m.id === parent.id ? { ...m, ...modelPatch } : m));
+      }
+      setEditPhotos(current => { const next = { ...current }; delete next[row.id]; return next; });
+      if (patch.qty !== undefined) void refreshCompanyInventoryTotals();
+      if (Object.keys(patch).length || modelSaved) {
+        await logActivity({ title: `edited ${name}`, message: `${draft.cabinetType || "Cabinet"} · ${draft.size}`, link: getReportHref(row.id) });
+      }
+    } catch (error) {
+      if (subcategoryId) await loadModels(subcategoryId, true);
+      const partial = savedRow !== row && Object.keys(modelPatch).length && !modelSaved;
+      throw new Error(`${partial ? "Cabinet saved; model details were not saved. " : ""}${(error as Error).message}`);
+    } finally { editorBusy.current = false; setSubmitting(false); }
   }
 
-  function openAddCabinetPopup(modelId: string) {
-    setAddingModelId(modelId);
-    setAddCabinetSize("");
-    setAddCabinetModel("");
-    setAddCabinetQty(0);
-    setAddCabinetPcsPerBox("");
-    setAddCabinetPhoto(null);
-    setSavingAddCabinet(false);
-  }
-
-  function closeAddCabinetPopup() {
-    setAddingModelId(null);
-    setAddCabinetSize("");
-    setAddCabinetModel("");
-    setAddCabinetQty(0);
-    setAddCabinetPcsPerBox("");
-    setAddCabinetPhoto(null);
-    setSavingAddCabinet(false);
-    setAddCabinetPhotoMenuOpen(false);
-  }
-
-  async function saveAddCabinetPopup() {
-    if (!editable || !addingModelId) return;
-
-    const size = normalizeText(addCabinetSize);
-    const cabinetModel = normalizeText(addCabinetModel);
-    const total = clampQty(addCabinetQty);
-
-    if (!size) return alert("Please enter cabinet size");
-    if (!cabinetModel) return alert("Please enter cabinet model");
-    if (total <= 0) return alert("Please enter qty");
-
-    let packing: number | null;
-    try { packing = parsePcsPerBox(addCabinetPcsPerBox); } catch (error) { alert((error as Error).message); return; }
-
-    setSavingAddCabinet(true);
-
-    const { data, error } = await supabase
-      .from("matrix_rows")
-      .insert({
-        model_id: addingModelId,
-        size,
-        cabinet_model: cabinetModel,
-        pcs_per_box: packing,
-        qty: total,
-        available_qty: total,
-        in_use_qty: 0,
-        maintenance_qty: 0,
-        in_ksa_qty: 0,
-        photo_data: addCabinetPhoto || null,
-        sort_order:
-          models.find((m) => m.id === addingModelId)?.matrix_rows?.length ?? 0,
-      })
-      .select("id, model_id, size, cabinet_model, pcs_per_box, qty, available_qty, in_use_qty, maintenance_qty, in_ksa_qty, photo_data, sort_order")
-      .single();
-
-    if (error || !data) {
-      alert(error?.message || "Failed to add cabinet");
-      setSavingAddCabinet(false);
-      return;
-    }
-
-    const newRow = data as MatrixRow;
-
-    setModels((prev) =>
-      prev.map((m) =>
-        m.id === addingModelId
-          ? { ...m, matrix_rows: [...(m.matrix_rows ?? []), newRow] }
-          : m
-      )
-    );
-
-    const parentModel = models.find((model) => model.id === addingModelId);
-
-    await logActivity({
-      title: `added a cabinet to ${parentModel?.name || "LED Screen"}`,
-      message: `${cabinetModel} — ${size} — Qty ${total}`,
-      link: getReportHref(newRow.id),
+  async function addCabinet(draft: LedCabinetDraft, photo: string | null) {
+    if (!editable || !canEditInventory()) throw new Error("You do not have permission to edit inventory.");
+    if (editorBusy.current) throw new Error("Wait for the current save to finish.");
+    if (!subcategoryId) throw new Error("Subcategory is not ready yet.");
+    const name = ledModelNameForSave(draft);
+    const quantity = ledWholeQuantity(draft.quantity, 1), packing = parsePcsPerBox(draft.packing);
+    const size = cleanLedText(draft.size), cabinetType = cleanLedText(draft.cabinetType);
+    if (!size) throw new Error("Enter cabinet size.");
+    const sameText = (a: string, b: string) => cleanLedText(a).toLowerCase() === cleanLedText(b).toLowerCase();
+    let parent = addingModelId ? models.find(m => m.id === addingModelId) : models.find(m => {
+      const identity = ledModelFields(m.name);
+      return sameText(identity.brand, draft.brand) && sameText(identity.model, draft.model) &&
+        ledCabinetEnvironment(m, { id: "new" }) === draft.environment;
     });
-
-    if (subcategoryId) {
-      setSaveMsg("Cabinet added");
-      setTimeout(
-        () => setSaveMsg((prev) => (prev === "Cabinet added" ? "" : prev)),
-        1500
-      );
-      void loadModels(subcategoryId);
+    if (addingModelId && !parent) throw new Error("This model no longer exists. Reopen Add new.");
+    if (parent?.matrix_rows?.some(r => sameText(r.size, size) && sameText(r.cabinet_model || "", cabinetType))) {
+      throw new Error("This cabinet already exists. Select it to edit its quantity.");
     }
-
-    setOpenModelId(addingModelId);
-    closeAddCabinetPopup();
-  }
-
-  async function renameModel(
-    modelId: string,
-    current: string,
-    nextBrand: string,
-    nextModel: string
-  ) {
-    if (!editable) return;
-
-    const cleanName = buildLedName(nextBrand, nextModel);
-    if (!cleanName || cleanName === current) return;
-
-    const { error } = await supabase
-      .from("matrix_models")
-      .update({ name: cleanName })
-      .eq("id", modelId);
-
-    if (error) {
-      alert("Rename failed");
-      return;
-    }
-
-    setModels((prev) =>
-      prev.map((item) =>
-        item.id === modelId ? { ...item, name: cleanName } : item
-      )
-    );
-    setSaveMsg("Model renamed");
-    setTimeout(
-      () => setSaveMsg((prev) => (prev === "Model renamed" ? "" : prev)),
-      1500
-    );
-
-    await logActivity({
-      title: `renamed LED model ${current}`,
-      message: `New name: ${cleanName}`,
-      link: pathname,
-    });
-  }
-
-  async function saveRowDirect(row: MatrixRow, patch: Partial<MatrixRow>) {
-    if (!editable) return;
-
-    const nextSize = normalizeText(String(patch.size ?? row.size));
-    const nextCabinetModel = normalizeText(String(patch.cabinet_model ?? row.cabinet_model ?? ""));
-    const nextTotal = clampQty(patch.qty ?? row.qty);
-    const nextMaintenance = clampQty(row.maintenance_qty);
-    const activeAllocated = rowAllocatedQuantity(row.id);
-    const legacyMovement = existingMovementQuantity(row, activeAllocated);
-    const nextAllocated = activeAllocated + legacyMovement;
-
-    const changed =
-      nextSize !== normalizeText(row.size) ||
-      nextCabinetModel !== normalizeText(row.cabinet_model ?? "") ||
-      nextTotal !== clampQty(row.qty);
-
-    if (!changed) return;
-
-    if (!nextSize) {
-      alert("Cabinet size cannot be empty");
-      return;
-    }
-
-    if (nextAllocated + nextMaintenance > nextTotal) {
-      alert(
-        `Total Qty cannot be lower than ${nextAllocated + nextMaintenance} (${nextAllocated} movement + ${nextMaintenance} maintenance)`,
-      );
-      return;
-    }
-
-    const nextAvailable = rowAvailableFromTotal(
-      nextTotal,
-      nextAllocated,
-      nextMaintenance,
-    );
-
-    setModels((prev) =>
-      prev.map((m) => ({
-        ...m,
-        matrix_rows: (m.matrix_rows ?? []).map((r) =>
-          r.id === row.id
-            ? {
-                ...r,
-                size: nextSize,
-                cabinet_model: nextCabinetModel,
-                qty: nextTotal,
-                available_qty: nextAvailable,
-                in_use_qty: nextAllocated,
-                in_ksa_qty: 0,
-              }
-            : r
-        ),
-      }))
-    );
-
-    const { error } = await supabase
-      .from("matrix_rows")
-      .update({
-        size: nextSize,
-        cabinet_model: nextCabinetModel,
-        qty: nextTotal,
-        available_qty: nextAvailable,
-        in_use_qty: nextAllocated,
-        in_ksa_qty: 0,
-      })
-      .eq("id", row.id);
-
-    if (error) {
-      alert("Failed to save row");
-      if (subcategoryId) await loadModels(subcategoryId);
-      return;
-    }
-
-    const parentModel = models.find((model) => model.id === row.model_id);
-    await logActivity({
-      title: `edited ${parentModel?.name || "LED Screen"}`,
-      message: nextTotal !== clampQty(row.qty)
-        ? `${nextCabinetModel || "Cabinet"} — ${nextSize}: stock quantity changed from ${clampQty(row.qty)} to ${nextTotal}`
-        : `${nextCabinetModel || "Cabinet"} — ${nextSize} was updated`,
-      link: getReportHref(row.id),
-    });
+    editorBusy.current = true; setSubmitting(true);
+    let createdParent = false;
+    try {
+      if (!parent) {
+        const catId = resolvedCategoryId ?? (await resolveCategoryId(subcategoryId));
+        const result = await supabase.from("matrix_models").insert({ category_id: catId, subcategory_id: subcategoryId,
+          name, description: draft.description.trim() || null }).select("id, category_id, subcategory_id, name, description, created_at").single();
+        if (result.error || !result.data) throw new Error(result.error?.message || "Could not add LED model.");
+        parent = { ...(result.data as MatrixModel), matrix_rows: [] }; createdParent = true;
+        const created = parent;
+        setModels(current => [created, ...current]);
+      }
+      const result = await supabase.from("matrix_rows").insert({ model_id: parent.id, size, cabinet_model: cabinetType || null,
+        pcs_per_box: packing, qty: quantity, available_qty: quantity, in_use_qty: 0, maintenance_qty: 0, in_ksa_qty: 0,
+        photo_data: photo, sort_order: parent.matrix_rows?.length ?? 0 }).select(CABINET_SELECT).single();
+      if (result.error || !result.data) throw new Error(result.error?.message || "Could not add cabinet.");
+      const row = result.data as MatrixRow, parentId = parent.id;
+      setModels(current => current.map(m => m.id === parentId ? { ...m, matrix_rows: [...(m.matrix_rows || []), row] } : m));
+      void refreshCompanyInventoryTotals();
+      setNewPhoto(null); setAddingModelId(null); setNewFormVersion(v => v + 1);
+      setMobileAddOpen(false); setSelectedRowId(row.id);
+      setSearchPanelOpen(false); setPhotoTarget(null);
+      await logActivity({ title: `added a cabinet to ${parent.name}`, message: `${cabinetType || "Cabinet"} · ${size} · ${quantity} pcs`, link: getReportHref(row.id) });
+    } catch (error) {
+      // Retain a created model if its first cabinet fails. A retry reuses it rather than duplicating it.
+      if (subcategoryId) await loadModels(subcategoryId, true);
+      throw new Error(`${createdParent ? "Model created; cabinet was not added. Retry to complete it. " : ""}${(error as Error).message}`);
+    } finally { editorBusy.current = false; setSubmitting(false); }
   }
 
   async function reorderRows(modelId: string, activeId: string, overId: string) {
@@ -1605,7 +1287,7 @@ export default function SubcategoryClientLedScreen({
       return;
     }
 
-    setSelectedModelId((current) => (current === modelId ? null : current));
+    setSelectedRowId(null);
 
     if (subcategoryId) {
       setSaveMsg("Model deleted");
@@ -1667,95 +1349,6 @@ export default function SubcategoryClientLedScreen({
     });
   }
 
-  async function saveSelectedModelName() {
-    if (!selectedModel) return;
-    await renameModel(
-      selectedModel.id,
-      selectedModel.name,
-      selectedModelBrand,
-      selectedModelName
-    );
-  }
-
-  const selectedModelPanel = selectedModel ? (
-    <div
-      key={selectedModel.id}
-      data-led-sidebar-tools="true"
-      className="mb-4 rounded-2xl border-2 border-black bg-white p-3 shadow-sm"
-    >
-      <div className="text-[10px] font-bold uppercase tracking-wider text-gray-500">
-        Selected LED Model
-      </div>
-      <div className="mt-2 grid grid-cols-1 gap-2">
-        <input
-          value={selectedModelBrand}
-          onChange={(event) => setSelectedModelBrand(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              event.currentTarget.blur();
-            }
-          }}
-          onBlur={() => void saveSelectedModelName()}
-          placeholder="Brand"
-          disabled={!editable}
-          className="h-9 w-full rounded-xl border border-gray-300 bg-white px-3 text-[10px] font-semibold text-gray-900 outline-none focus:border-black disabled:bg-gray-50"
-        />
-        <input
-          value={selectedModelName}
-          onChange={(event) => setSelectedModelName(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              event.currentTarget.blur();
-            }
-          }}
-          onBlur={() => void saveSelectedModelName()}
-          placeholder="Model / Pixel Pitch"
-          disabled={!editable}
-          className="h-9 w-full rounded-xl border border-gray-300 bg-white px-3 text-[10px] text-gray-900 outline-none focus:border-black disabled:bg-gray-50"
-        />
-        <InventoryDescriptionEditor
-          table="matrix_models"
-          recordId={selectedModel.id}
-          value={selectedModel.description}
-          disabled={!editable}
-          onSaved={(nextDescription) => setModels((current) => current.map((model) =>
-            model.id === selectedModel.id ? { ...model, description: nextDescription } : model
-          ))}
-        />
-        {(selectedModel.matrix_rows ?? []).map(row => (
-          <fieldset key={row.id} className="min-w-0">
-            <legend className="mt-2 text-[10px] font-semibold text-gray-600">{[row.cabinet_model, row.size].filter(Boolean).join(" · ")}</legend>
-            <InventoryPackingEditor recordType="matrix_row" recordId={row.id}
-              value={row.pcs_per_box} disabled={!editable}
-              onSaved={value => setModels(current => current.map(model => ({ ...model, matrix_rows: model.matrix_rows?.map(cabinet =>
-                cabinet.id === row.id ? { ...cabinet, pcs_per_box: value } : cabinet) })))} />
-          </fieldset>
-        ))}
-      </div>
-
-      {editable ? (
-        <div className="mt-3 grid grid-cols-1 gap-2">
-          <button
-            type="button"
-            onClick={() => openAddCabinetPopup(selectedModel.id)}
-            className="rounded-xl bg-black px-3 py-2.5 text-[11px] font-medium text-white hover:opacity-90"
-          >
-            + Add Cabinet
-          </button>
-          <button
-            type="button"
-            onClick={() => void deleteModel(selectedModel.id)}
-            className="flex items-center justify-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-[11px] font-medium text-red-700 hover:bg-red-100"
-          >
-            <Trash2 size={14} /> Delete Model
-          </button>
-        </div>
-      ) : null}
-    </div>
-  ) : null;
-
   const selectedCabinetAllocations = selectedCabinetInfo
     ? allocationsByRow[selectedCabinetInfo.row.id] ?? []
     : [];
@@ -1779,284 +1372,63 @@ export default function SubcategoryClientLedScreen({
       ))
     : 0;
 
-  const selectedCabinetPanel = selectedCabinetInfo ? (
-    <div
-      key={selectedCabinetInfo.row.id}
-      data-led-sidebar-tools="true"
-      className="mb-4 rounded-2xl border-2 border-black bg-white p-3 shadow-sm"
-    >
-      <div className="text-[10px] font-bold uppercase tracking-wider text-gray-500">
-        Selected Cabinet
-      </div>
-      <div className="mt-1 text-[10px] font-semibold text-gray-900">
-        {selectedCabinetInfo.model.name}
-      </div>
-
-      <div className="mt-3 grid grid-cols-1 gap-2">
-        <input
-          defaultValue={selectedCabinetInfo.row.cabinet_model || ""}
-          placeholder="Cabinet Model"
-          disabled={!editable}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") event.currentTarget.blur();
-          }}
-          onBlur={(event) => {
-            const clean = normalizeText(event.currentTarget.value);
-            if (
-              clean &&
-              clean !== (selectedCabinetInfo.row.cabinet_model || "")
-            ) {
-              void saveRowDirect(selectedCabinetInfo.row, {
-                cabinet_model: clean,
-              });
-            }
-          }}
-          className="h-9 w-full rounded-xl border border-gray-300 bg-white px-3 text-[10px] font-semibold text-gray-900 outline-none focus:border-black disabled:bg-gray-50"
-        />
-        <input
-          defaultValue={selectedCabinetInfo.row.size}
-          placeholder="Cabinet Size"
-          disabled={!editable}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") event.currentTarget.blur();
-          }}
-          onBlur={(event) => {
-            const clean = normalizeText(event.currentTarget.value);
-            if (clean && clean !== selectedCabinetInfo.row.size) {
-              void saveRowDirect(selectedCabinetInfo.row, { size: clean });
-            }
-          }}
-          className="h-9 w-full rounded-xl border border-gray-300 bg-white px-3 text-[10px] text-gray-900 outline-none focus:border-black disabled:bg-gray-50"
-        />
-
-        <InventoryPackingEditor key={selectedCabinetInfo.row.id} recordType="matrix_row"
-          recordId={selectedCabinetInfo.row.id} value={selectedCabinetInfo.row.pcs_per_box} disabled={!editable}
-          onSaved={value => setModels(current => current.map(model => ({ ...model, matrix_rows: model.matrix_rows?.map(row =>
-            row.id === selectedCabinetInfo.row.id ? { ...row, pcs_per_box: value } : row) })))} />
-
-        <div className="grid grid-cols-3 gap-2">
-          <label className="text-[8px] font-semibold text-gray-500">
-            Total
-            <input
-              type="number"
-              min={
-                selectedCabinetTrackedQty +
-                clampQty(selectedCabinetInfo.row.maintenance_qty)
-              }
-              defaultValue={selectedCabinetInfo.row.qty}
-              disabled={!editable}
-              onBlur={(event) =>
-                void saveRowDirect(selectedCabinetInfo.row, {
-                  qty: clampQty(event.currentTarget.value),
-                })
-              }
-              className="mt-1 h-8 w-full rounded-lg border border-gray-300 px-2 text-[9px] text-gray-900 outline-none focus:border-black"
-            />
-          </label>
-          <div className="text-[8px] font-semibold text-gray-500">
-            Available
-            <div className="mt-1 flex h-8 w-full items-center rounded-lg bg-green-100 px-2 text-[9px] font-bold text-green-800">
-              {selectedCabinetAvailableQty}
-            </div>
-          </div>
-          <div className="text-[8px] font-semibold text-gray-500">
-            Maintenance
-            <div className="mt-1 flex h-8 w-full items-center rounded-lg bg-yellow-100 px-2 text-[9px] font-bold text-yellow-800">
-              {clampQty(selectedCabinetInfo.row.maintenance_qty)}
-            </div>
-          </div>
-        </div>
-
-        {selectedCabinetAllocations.length > 0 ? (
-          <div className="rounded-xl border border-blue-100 bg-blue-50 p-2.5">
-            <div className="flex flex-wrap gap-1.5">
-              {selectedCabinetAllocations.map((allocation) => (
-                <Link
-                  key={allocation.listId}
-                  href={`/inventory/lists/${allocation.listId}`}
-                  title={`${allocation.reference} · ${allocation.label}`}
-                  className={`max-w-full truncate rounded-lg px-2 py-1 text-[9px] font-semibold transition hover:opacity-80 ${
-                    allocation.listType === "maintenance"
-                      ? "bg-amber-100 text-amber-800"
-                      : allocation.status === "partially_returned"
-                      ? "bg-purple-100 text-purple-800"
-                      : "bg-blue-100 text-blue-800"
-                  }`}
-                >
-                  {allocation.quantity} pcs · {allocation.label}
-                </Link>
-              ))}
-            </div>
-          </div>
-        ) : null}
-
-        <KsaStockLink quantity={selectedCabinetInfo.row.in_ksa_qty} search={selectedCabinetInfo.model.name} />
-        {Math.max(0,selectedCabinetExistingMovementQty-clampQty(selectedCabinetInfo.row.in_ksa_qty)) > 0 ? (
-          <div className="rounded-xl bg-gray-100 px-2.5 py-2 text-[9px] font-semibold text-gray-600">
-            {Math.max(0,selectedCabinetExistingMovementQty-clampQty(selectedCabinetInfo.row.in_ksa_qty))} pcs · Existing movement
-          </div>
-        ) : null}
-      </div>
-
-      <div className="mt-3 flex items-center gap-3 rounded-xl bg-gray-50 p-2">
-        {selectedCabinetInfo.row.photo_data ? (
-          <img
-            src={selectedCabinetInfo.row.photo_data}
-            alt={selectedCabinetInfo.row.cabinet_model || "LED cabinet"}
-            className="h-14 w-14 rounded-lg bg-white object-cover"
-          />
-        ) : (
-          <div className="flex h-14 w-14 items-center justify-center rounded-lg bg-white text-[8px] text-gray-400">
-            No photo
-          </div>
-        )}
-        <div className="text-[9px] text-gray-500">
-          Changes save when you leave a field.
-        </div>
-      </div>
-
-      <div className="mt-3 grid grid-cols-1 gap-2">
-        {editable && activeDraftList ? (
-          <button
-            type="button"
-            onClick={() => setListPickerTarget(selectedCabinetInfo)}
-            className="rounded-xl bg-red-600 px-3 py-2.5 text-center text-[11px] font-semibold text-white transition hover:bg-red-700"
-          >
-            Add Cabinets to {activeDraftList.reference}
-          </button>
-        ) : null}
-        <Link
-          href={getReportHref(selectedCabinetInfo.row.id)}
-          className="rounded-xl bg-black px-3 py-2.5 text-center text-[11px] font-medium text-white hover:opacity-90"
-        >
-          Open Cabinet / Report
-        </Link>
-        {editable ? (
-          <>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setPhotoTarget({
-                    type: "row",
-                    rowId: selectedCabinetInfo.row.id,
-                  });
-                  rowPhotoFileRef.current?.click();
-                }}
-                className="rounded-xl border border-gray-300 bg-white px-2 py-2.5 text-[10px] font-medium text-gray-700 hover:bg-red-50"
-              >
-                Upload Photo
-              </button>
-              <button
-                type="button"
-                onClick={() => startSearchForRowPhoto(selectedCabinetInfo.row)}
-                className="rounded-xl border border-gray-300 bg-white px-2 py-2.5 text-[10px] font-medium text-gray-700 hover:bg-red-50"
-              >
-                Search Photo
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={() => openAddCabinetPopup(selectedCabinetInfo.model.id)}
-              className="rounded-xl border border-gray-300 bg-white px-3 py-2.5 text-[10px] font-medium text-gray-700 hover:bg-gray-50"
-            >
-              + Add Cabinet to this Model
-            </button>
-            <button
-              type="button"
-              onClick={() => void deleteRow(selectedCabinetInfo.row.id)}
-              className="flex items-center justify-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-[11px] font-medium text-red-700 hover:bg-red-100"
-            >
-              <Trash2 size={14} /> Delete Cabinet
-            </button>
-          </>
-        ) : null}
-      </div>
-    </div>
-  ) : null;
-
-  async function closeMobileLedTools() {
-    await saveSelectedModelName();
-    setSelectedModelId(null);
-    setSelectedRowId(null);
-    setSearchPanelOpen(false);
-    setPhotoTarget(null);
-    setImageResults([]);
+  function closeMobileLedTools() {
+    if (editorBusy.current || uploadingPhoto) return;
+    setSelectedRowId(null); setEditPhotos({}); setSearchPanelOpen(false); setPhotoTarget(null); setImageResults([]);
   }
 
-  const addLedScreenPanel = editable ? (
-    <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
-      <div className="mb-4">
-        <h2 className="text-[13px] font-semibold text-gray-900">
-          Add LED Screen
-        </h2>
-        <p className="mt-1 text-[10px] text-gray-500">
-          Add model once, then add cabinet sizes inside it.
-        </p>
-      </div>
+  const selectedCabinetPanel = selectedCabinetInfo ? <LedCabinetEditor
+    key={selectedCabinetInfo.row.id}
+    initial={draftForCabinet(selectedCabinetInfo.model, selectedCabinetInfo.row)} mode="edit"
+    disabled={!editable || submitting || uploadingPhoto} onClose={closeMobileLedTools}
+    photo={editPhotos[selectedCabinetInfo.row.id] !== undefined ? editPhotos[selectedCabinetInfo.row.id] : selectedCabinetInfo.row.photo_data || null}
+    brands={brandSuggestions} modelNames={modelSuggestions} sizes={cabinetSuggestions}
+    available={selectedCabinetAvailableQty} maintenance={selectedCabinetInfo.row.maintenance_qty}
+    sharedCabinets={selectedCabinetInfo.model.matrix_rows?.length || 1}
+    onSave={saveCabinet}
+    onUploadPhoto={() => { setPhotoTarget({ type: "row", rowId: selectedCabinetInfo.row.id }); rowPhotoFileRef.current?.click(); }}
+    onSearchPhoto={query => startPhotoSearch({ type: "row", rowId: selectedCabinetInfo.row.id }, query)}
+    onRemovePhoto={() => setEditPhotos(current => ({ ...current, [selectedCabinetInfo.row.id]: null }))}
+    actions={<>
+      {selectedCabinetAllocations.map(allocation => <Link key={allocation.listId} href={`/inventory/lists/${allocation.listId}`}
+        className="rounded-md bg-gray-50 px-2 py-1.5 text-[9px] text-gray-600">{allocation.quantity} pcs · {allocation.label}</Link>)}
+      {selectedCabinetExistingMovementQty > 0 ? <p className="text-[9px] text-gray-500">{selectedCabinetExistingMovementQty} pcs · Existing movement</p> : null}
+      <Link href={getReportHref(selectedCabinetInfo.row.id)} className="rounded-lg border border-gray-200 px-2 py-2 text-center text-[10px] text-gray-700">Open report</Link>
+      {activeDraftList ? <button type="button" onClick={() => setListPickerTarget(selectedCabinetInfo)} className="rounded-lg bg-black px-2 py-2 text-[10px] text-white">Add to {activeDraftList.reference}</button> : null}
+      {editable ? <>
+        <button type="button" disabled={submitting || uploadingPhoto} onClick={() => startAddCabinet(selectedCabinetInfo.model.id)} className="rounded-lg border border-gray-200 px-2 py-2 text-[10px] text-gray-700">＋ Add another cabinet size</button>
+        <details className="text-[10px] text-gray-400"><summary className="cursor-pointer">Delete options</summary>
+          <div className="mt-2 grid gap-2">
+            <button type="button" disabled={submitting} onClick={() => void deleteRow(selectedCabinetInfo.row.id)} className="flex items-center justify-center gap-1 rounded-lg border border-red-100 px-2 py-2 text-red-600"><Trash2 size={12}/>Delete cabinet</button>
+            <button type="button" disabled={submitting} onClick={() => void deleteModel(selectedCabinetInfo.model.id)} className="rounded-lg border border-red-100 px-2 py-2 text-red-600">Delete entire model</button>
+          </div>
+        </details>
+      </> : null}
+    </>}
+  /> : null;
 
-      <div className="grid grid-cols-1 gap-2">
-        <input
-          list="led-brand-list"
-          value={brand}
-          onChange={(event) => setBrand(event.target.value)}
-          placeholder="Brand"
-          className="h-11 w-full rounded-2xl border border-gray-300 bg-white px-4 text-[12px] text-gray-900 shadow-sm outline-none focus:border-black"
-        />
-        <datalist id="led-brand-list">
-          {brandSuggestions.map((item) => (
-            <option key={item} value={item} />
-          ))}
-        </datalist>
-        <input
-          list="led-model-list"
-          value={model}
-          onChange={(event) => setModel(event.target.value)}
-          placeholder="Model / PH"
-          className="h-11 w-full rounded-2xl border border-gray-300 bg-white px-4 text-[12px] text-gray-900 shadow-sm outline-none focus:border-black"
-        />
-        <datalist id="led-model-list">
-          {modelSuggestions.map((item) => (
-            <option key={item} value={item} />
-          ))}
-        </datalist>
-        <label className="block text-[10px] font-semibold text-gray-600">
-          Description <span className="font-normal text-gray-400">(optional)</span>
-          <textarea
-            value={description}
-            onChange={(event) => setDescription(event.target.value)}
-            rows={3}
-            placeholder={"One detail per line\ne.g. Indoor cabinet\nNovastar receiving card"}
-            className="mt-1 min-h-20 w-full resize-y rounded-2xl border border-gray-300 bg-white px-4 py-3 text-[11px] font-normal leading-5 text-gray-900 shadow-sm outline-none placeholder:text-gray-400 focus:border-black"
-          />
-        </label>
-        <button
-          type="button"
-          onClick={addLedScreen}
-          disabled={submitting}
-          className="h-11 w-full rounded-2xl bg-black px-4 text-[12px] font-medium text-white disabled:opacity-40"
-        >
-          {submitting ? "Adding..." : "+ Add LED Screen"}
-        </button>
-      </div>
+  function closeAddLedTools() {
+    if (editorBusy.current || uploadingPhoto) return;
+    setMobileAddOpen(false); setAddingModelId(null); setNewPhoto(null); setNewFormVersion(v => v + 1);
+    setSearchPanelOpen(false); setPhotoTarget(null); setImageResults([]);
+  }
 
-      {(errorMsg || saveMsg) && (
-        <div
-          className={`mt-3 text-[10px] ${
-            errorMsg ? "text-red-600" : "text-gray-500"
-          }`}
-        >
-          {errorMsg || saveMsg}
-        </div>
-      )}
-    </div>
-  ) : null;
+  const creatingModel = models.find(m => m.id === addingModelId);
+  const addLedScreenPanel = editable ? <LedCabinetEditor
+    key={`new-${addingModelId || "model"}-${newFormVersion}`} initial={draftForCabinet(creatingModel)}
+    mode={creatingModel ? "add-cabinet" : "create"} identityLocked={Boolean(creatingModel)}
+    disabled={submitting || uploadingPhoto} photo={newPhoto}
+    brands={brandSuggestions} modelNames={modelSuggestions} sizes={cabinetSuggestions}
+    onSave={addCabinet} onClose={creatingModel ? closeAddLedTools : undefined}
+    onUploadPhoto={() => { setPhotoTarget({ type: "new" }); newPhotoFileRef.current?.click(); }}
+    onSearchPhoto={query => startPhotoSearch({ type: "new" }, query)} onRemovePhoto={() => setNewPhoto(null)}
+  /> : null;
 
   const sidebarPhotoSearchPanel =
-    searchPanelOpen && photoTarget?.type !== "addCabinet" ? (
+    searchPanelOpen ? (
       <div
         data-led-sidebar-tools="true"
-        className="mb-4 hidden rounded-2xl border border-gray-200 bg-white p-3 shadow-sm hems-desktop:block"
+        className="mt-3 rounded-2xl border border-gray-200 bg-white p-3 shadow-sm"
       >
         <div className="mb-3 flex items-center justify-between gap-2">
           <div className="text-[12px] font-semibold text-gray-900">
@@ -2142,16 +1514,9 @@ export default function SubcategoryClientLedScreen({
   return (
     <div className="mx-auto w-full space-y-3 text-black">
       <ReservationReadStatus />
+      {errorMsg ? <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">{errorMsg}</p> : null}
       <input
         ref={newPhotoFileRef}
-        type="file"
-        accept="image/*"
-        className="hidden"
-        onChange={onPickPhotoFile}
-      />
-
-      <input
-        ref={addCabinetPhotoFileRef}
         type="file"
         accept="image/*"
         className="hidden"
@@ -2198,7 +1563,7 @@ export default function SubcategoryClientLedScreen({
         />
       ) : null}
 
-      {(selectedModel || selectedCabinetInfo) ? (
+      {!desktopTools && selectedCabinetInfo ? (
         <div
           data-mobile-led-tools="true"
           className="fixed inset-0 z-[9998] hems-wide:hidden"
@@ -2230,87 +1595,14 @@ export default function SubcategoryClientLedScreen({
             </div>
 
             <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-[calc(env(safe-area-inset-bottom)+16px)]">
-              {selectedModelPanel}
               {selectedCabinetPanel}
-
-              {searchPanelOpen && photoTarget?.type === "row" ? (
-                <div className="rounded-2xl border border-gray-200 bg-white p-3 shadow-sm">
-                  <div className="mb-3 flex items-center justify-between gap-2">
-                    <div className="text-[12px] font-semibold text-gray-900">
-                      Search Photo Online
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSearchPanelOpen(false);
-                        setImageResults([]);
-                        setPhotoTarget(null);
-                      }}
-                      className="text-[10px] text-red-500 hover:text-black"
-                    >
-                      Close
-                    </button>
-                  </div>
-
-                  <div className="flex gap-2">
-                    <input
-                      value={imageSearch}
-                      onChange={(event) => setImageSearch(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter") {
-                          event.preventDefault();
-                          void searchOnlineImages();
-                        }
-                      }}
-                      placeholder="Search image..."
-                      className="h-10 min-w-0 flex-1 rounded-xl border border-gray-300 px-3 text-[12px] text-gray-900 outline-none focus:ring-1 focus:ring-black"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => void searchOnlineImages()}
-                      disabled={searchingImages}
-                      className="h-10 rounded-xl bg-black px-3 text-[11px] font-medium text-white disabled:opacity-40"
-                    >
-                      {searchingImages ? "..." : "Search"}
-                    </button>
-                  </div>
-
-                  {imageResults.length > 0 ? (
-                    <div className="mt-3 grid grid-cols-2 gap-2">
-                      {imageResults.map((img, index) => {
-                        const imageUrl =
-                          img.original || img.image || img.thumbnail;
-                        const thumb = img.thumbnail || imageUrl;
-                        if (!imageUrl || !thumb) return null;
-
-                        return (
-                          <button
-                            key={`${imageUrl}-${index}`}
-                            type="button"
-                            onClick={() => void selectOnlinePhoto(img)}
-                            className="overflow-hidden rounded-xl border border-gray-200"
-                            title={img.title || "Select photo"}
-                          >
-                            <img
-                              src={thumb}
-                              alt={img.title || "Online image"}
-                              loading="lazy"
-                              decoding="async"
-                              className="aspect-square w-full object-cover"
-                            />
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ) : null}
-                </div>
-              ) : null}
+              {sidebarPhotoSearchPanel}
             </div>
           </div>
         </div>
       ) : null}
 
-      {editable && !selectedModelId && !selectedRowId ? (
+      {editable && !desktopTools && !selectedRowId ? (
         <>
           <button
             type="button"
@@ -2327,7 +1619,7 @@ export default function SubcategoryClientLedScreen({
               <button
                 type="button"
                 aria-label="Close add LED screen form"
-                onClick={() => setMobileAddOpen(false)}
+                onClick={closeAddLedTools}
                 className="absolute inset-0 bg-black/45"
               />
               <div className="absolute inset-x-0 bottom-0 max-h-[88dvh] overflow-y-auto rounded-t-3xl bg-gray-50 p-3 pb-[calc(env(safe-area-inset-bottom)+16px)] shadow-2xl">
@@ -2335,7 +1627,7 @@ export default function SubcategoryClientLedScreen({
                   <div className="h-1 w-10 rounded-full bg-gray-300" />
                   <button
                     type="button"
-                    onClick={() => setMobileAddOpen(false)}
+                    onClick={closeAddLedTools}
                     className="flex h-8 w-8 items-center justify-center rounded-full bg-gray-200 text-lg text-gray-700"
                     aria-label="Close"
                   >
@@ -2343,116 +1635,34 @@ export default function SubcategoryClientLedScreen({
                   </button>
                 </div>
                 {addLedScreenPanel}
+                {sidebarPhotoSearchPanel}
               </div>
             </div>
           ) : null}
         </>
       ) : null}
 
-      {sidebarTarget
-        ? createPortal(
-            <div>
-              {selectedModelPanel}
-              {selectedCabinetPanel}
-              {sidebarPhotoSearchPanel}
-              {!selectedModelId && !selectedRowId
-                ? addLedScreenPanel
-                : null}
-            </div>,
-            sidebarTarget
-          )
-        : null}
-
-      <div className="hidden">{selectedModelPanel}</div>
-      <div className="hidden">{selectedCabinetPanel}</div>
-      {!selectedModelId && !selectedRowId ? (
-        <div className="hidden">{addLedScreenPanel}</div>
+      {desktopTools && sidebarTarget ? createPortal(
+        <div>{selectedCabinetPanel || addLedScreenPanel}{sidebarPhotoSearchPanel}</div>, sidebarTarget
       ) : null}
 
-      {searchPanelOpen && photoTarget?.type !== "addCabinet" ? (
-        <div className="relative z-50 hidden rounded-2xl border border-gray-200 bg-white p-3">
-          <div className="mb-3 flex items-center justify-between gap-2">
-            <div className="text-[12px] font-semibold text-gray-900">
-              Search photo online
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setSearchPanelOpen(false);
-                setImageResults([]);
-                setPhotoTarget(null);
-              }}
-              className="text-[10px] text-red-500 hover:text-black"
-            >
-              Close
-            </button>
-          </div>
-
-          <div className="flex gap-2">
-            <input
-              value={imageSearch}
-              onChange={(e) => setImageSearch(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  void searchOnlineImages();
-                }
-              }}
-              placeholder="Search image..."
-              className="h-10 flex-1 rounded-xl border border-gray-300 px-3 text-[12px] text-gray-900 outline-none focus:ring-1 focus:ring-black"
-            />
-
-            <button
-              type="button"
-              onClick={() => void searchOnlineImages()}
-              disabled={searchingImages}
-              className="h-10 rounded-xl bg-black px-3 text-[11px] font-medium text-white disabled:opacity-40"
-            >
-              {searchingImages ? "Searching..." : "Search"}
-            </button>
-          </div>
-
-          {searchingImages ? (
-            <div className="mt-3 text-xs text-gray-500">Searching images...</div>
-          ) : null}
-
-          {imageResults.length > 0 ? (
-            <div className="mt-3 grid grid-cols-3 gap-2 hems-wide:grid-cols-5 md:grid-cols-6">
-              {imageResults.map((img, index) => {
-                const imageUrl = img.original || img.image || img.thumbnail;
-                const thumb = img.thumbnail || imageUrl;
-
-                if (!imageUrl || !thumb) return null;
-
-                return (
-                  <button
-                    key={`${imageUrl}-${index}`}
-                    type="button"
-                    onClick={() => void selectOnlinePhoto(img)}
-                    className="overflow-hidden rounded-lg border border-gray-200 hover:border-blue-400"
-                    title={img.title || "Select photo"}
-                  >
-                    <img
-                      src={thumb}
-                      alt={img.title || "Online image"}
-                      loading="lazy"
-                      decoding="async"
-                      className="aspect-square w-full object-cover"
-                    />
-                  </button>
-                );
-              })}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-
+      <div data-led-view-controls className="mb-4 flex flex-wrap items-center justify-end gap-2">
+        <label className="flex items-center gap-1.5 text-[10px] font-medium text-gray-500">Group by
+          <select aria-label="Group LED screens by" value={ledGrouping} onChange={event=>setLedGrouping(event.target.value as LedGrouping)} className="h-8 rounded-lg border border-gray-200 bg-white px-2 text-[11px] text-gray-800 max-[600px]:text-base">
+            <option value="pitch">PH</option><option value="brand">Brand</option>
+          </select>
+        </label>
+        <label className="flex items-center gap-1.5 text-[10px] font-medium text-gray-500">Filter
+          <select aria-label="Filter LED environment" value={ledEnvironment} onChange={event=>setLedEnvironment(event.target.value as LedEnvironment)} className="h-8 rounded-lg border border-gray-200 bg-white px-2 text-[11px] text-gray-800 max-[600px]:text-base">
+            <option value="all">All</option><option value="outdoor">Outdoor</option><option value="indoor">Indoor</option><option value="unknown">Not specified</option>
+          </select>
+        </label>
+      </div>
       {models.length === 0 ? (
         <div className="rounded-xl border border-gray-200 bg-white px-5 py-6 text-gray-900">
           No LED screen models yet.
         </div>
-      ) : (
+      ) : ledView.models.length===0 ? <p className="rounded-xl bg-gray-50 px-4 py-6 text-center text-xs text-gray-500">No LED cabinets match this filter.</p> : (
         <DndContext
           sensors={modelSensors}
           collisionDetection={closestCenter}
@@ -2460,15 +1670,20 @@ export default function SubcategoryClientLedScreen({
             if (!reorderable) return;
             const { active, over } = event;
             if (!over || active.id === over.id) return;
+            const sourceGroup=ledView.groups.find(group=>group.models.some(model=>model.id===String(active.id)));
+            if(!sourceGroup?.models.some(model=>model.id===String(over.id)))return;
             void reorderModels(String(active.id), String(over.id));
           }}
         >
           <SortableContext
-            items={parsedModels.map((currentModel) => currentModel.id)}
+            items={ledView.models.map((currentModel) => currentModel.id)}
             strategy={verticalListSortingStrategy}
           >
-            <div className="space-y-3">
-              {parsedModels.map((currentModel) => (
+            <div className="space-y-6" data-led-groups>
+              {ledView.groups.map(group=><section key={group.key} data-led-group={group.key}>
+                <h2 className="mb-3 flex min-h-7 items-center rounded-lg bg-gray-100 px-3 py-1 text-[11px] font-semibold text-gray-700 hems-wide:text-xs">{group.label}</h2>
+                <div className="space-y-4">
+              {group.models.map((currentModel) => (
                 <SortableLedModel
                   key={currentModel.id}
                   id={currentModel.id}
@@ -2480,15 +1695,11 @@ export default function SubcategoryClientLedScreen({
                     modelName={currentModel.parsed.model}
                     editable={editable}
                     reorderable={reorderable}
-                    selectedModel={selectedModelId === currentModel.id}
-                    onSelectModel={() => {
-                      setSelectedModelId(currentModel.id);
-                      setSelectedRowId(null);
-                    }}
                     selectedRowId={selectedRowId}
                     onSelectRow={(rowId) => {
-                      setSelectedRowId(rowId);
-                      setSelectedModelId(null);
+                      if (editorBusy.current || uploadingPhoto) return;
+                      setSelectedRowId(rowId); setEditPhotos({}); setAddingModelId(null); setMobileAddOpen(false);
+                      setSearchPanelOpen(false); setPhotoTarget(null);
                     }}
                     onRowsReorder={reorderRows}
                     getReportHref={getReportHref}
@@ -2500,193 +1711,14 @@ export default function SubcategoryClientLedScreen({
                   />
                 </SortableLedModel>
               ))}
+                </div>
+              </section>)}
             </div>
           </SortableContext>
         </DndContext>
       )}
 
-      {addingModelId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl">
-            <h3 className="text-[18px] font-semibold text-gray-900">Add Cabinet</h3>
 
-            <div className="mt-4 grid grid-cols-1 gap-3">
-              <input
-                value={addCabinetSize}
-                onChange={(e) => setAddCabinetSize(e.target.value)}
-                placeholder="Cabinet Size (e.g. 500mm X 500mm)"
-                className="h-11 w-full rounded-2xl border border-gray-300 bg-white px-4 text-[12px] text-gray-900 shadow-sm outline-none transition focus:border-black focus:ring-1 focus:ring-black"
-              />
-
-              <input
-                value={addCabinetModel}
-                onChange={(e) => setAddCabinetModel(e.target.value)}
-                placeholder="Cabinet Model (e.g. Flexible / 90 Degree)"
-                className="h-11 w-full rounded-2xl border border-gray-300 bg-white px-4 text-[12px] text-gray-900 shadow-sm outline-none transition focus:border-black focus:ring-1 focus:ring-black"
-              />
-
-              <input
-                type="number"
-                min={0}
-                value={String(addCabinetQty)}
-                onChange={(e) => setAddCabinetQty(clampQty(e.target.value))}
-                placeholder="Qty by Panel"
-                className="h-11 w-full rounded-2xl border border-gray-300 bg-white px-4 text-[12px] text-gray-900 shadow-sm outline-none transition focus:border-black focus:ring-1 focus:ring-black"
-              />
-
-              <InventoryPackingField value={addCabinetPcsPerBox} onChange={setAddCabinetPcsPerBox} disabled={savingAddCabinet} />
-
-              <div id="led-add-cabinet-photo-menu" className="relative">
-                <button
-                  type="button"
-                  onClick={() => setAddCabinetPhotoMenuOpen((v) => !v)}
-                  className="flex h-11 w-full items-center justify-center gap-1 rounded-2xl border border-gray-300 bg-white px-4 text-[12px] font-medium text-gray-700 shadow-sm transition hover:bg-red-50 hover:border-red-200 hover:text-red-700"
-                >
-                  {addCabinetPhoto ? "Photo ✔" : "Add photo"}
-                  <ChevronDown size={13} />
-                </button>
-
-                {addCabinetPhotoMenuOpen ? (
-                  <div className="absolute right-0 top-full z-[9999] mt-2 w-40 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-lg">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPhotoTarget({ type: "addCabinet" });
-                        setAddCabinetPhotoMenuOpen(false);
-                        addCabinetPhotoFileRef.current?.click();
-                      }}
-                      className="block w-full px-3 py-2 text-left text-[11px] text-gray-700 hover:bg-gray-50"
-                    >
-                      Upload photo
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={startSearchForAddCabinetPhoto}
-                      className="block w-full px-3 py-2 text-left text-[11px] text-gray-700 hover:bg-gray-50"
-                    >
-                      Search photo
-                    </button>
-                  </div>
-                ) : null}
-              </div>
-
-              {searchPanelOpen && photoTarget?.type === "addCabinet" ? (
-                <div className="rounded-2xl border border-gray-200 p-3 relative z-[9999] bg-white">
-                  <div className="mb-3 flex items-center justify-between gap-2">
-                    <div className="text-[12px] font-semibold text-gray-900">
-                      Search photo online
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSearchPanelOpen(false);
-                        setImageResults([]);
-                        setPhotoTarget(null);
-                      }}
-                      className="text-[10px] text-red-500 hover:text-black"
-                    >
-                      Close
-                    </button>
-                  </div>
-
-                  <div className="flex gap-2">
-                    <input
-                      value={imageSearch}
-                      onChange={(e) => setImageSearch(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          void searchOnlineImages();
-                        }
-                      }}
-                      placeholder="Search image..."
-                      className="h-10 flex-1 rounded-xl border border-gray-300 px-3 text-[12px] text-gray-900 outline-none focus:ring-1 focus:ring-black"
-                    />
-
-                    <button
-                      type="button"
-                      onClick={() => void searchOnlineImages()}
-                      disabled={searchingImages}
-                      className="h-10 rounded-xl bg-black px-3 text-[11px] font-medium text-white disabled:opacity-40"
-                    >
-                      {searchingImages ? "Searching..." : "Search"}
-                    </button>
-                  </div>
-
-                  {searchingImages ? (
-                    <div className="mt-3 text-xs text-gray-500">Searching images...</div>
-                  ) : null}
-
-                  {imageResults.length > 0 ? (
-                    <div className="mt-3 grid max-h-[260px] grid-cols-3 gap-2 overflow-y-auto pr-1 hems-wide:grid-cols-4">
-                      {imageResults.map((img, index) => {
-                        const imageUrl = img.original || img.image || img.thumbnail;
-                        const thumb = img.thumbnail || imageUrl;
-
-                        if (!imageUrl || !thumb) return null;
-
-                        return (
-                          <button
-                            key={`${imageUrl}-${index}`}
-                            type="button"
-                            onClick={() => void selectOnlinePhoto(img)}
-                            className="overflow-hidden rounded-lg border border-gray-200 hover:border-blue-400"
-                            title={img.title || "Select photo"}
-                          >
-                            <img
-                              src={thumb}
-                              alt={img.title || "Online image"}
-                              className="aspect-square w-full object-cover"
-                            />
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ) : null}
-                </div>
-              ) : null}
-
-              {addCabinetPhoto ? (
-                <div className="flex items-center gap-3 rounded-2xl border border-gray-100 bg-gray-50 p-2">
-                  <img
-                    src={addCabinetPhoto}
-                    alt="Selected"
-                    loading="lazy"
-                    decoding="async"
-                    className="h-12 w-12 rounded-xl object-cover border border-gray-200 bg-white"
-                  />
-
-                  <button
-                    type="button"
-                    onClick={() => setAddCabinetPhoto(null)}
-                    className="text-[10px] font-medium text-red-500 hover:text-black"
-                  >
-                    Remove photo
-                  </button>
-                </div>
-              ) : null}
-            </div>
-
-            <div className="mt-6 flex justify-end gap-2">
-              <button
-                onClick={closeAddCabinetPopup}
-                className="rounded-full border px-4 py-1 text-xs"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={saveAddCabinetPopup}
-                disabled={savingAddCabinet}
-                className="rounded-full bg-black px-4 py-1 text-xs text-white disabled:opacity-50"
-              >
-                {savingAddCabinet ? "Saving..." : "Save"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -2721,22 +1753,22 @@ function SortableLedModel({
 
   if(companyStock?.local_total===0)return null;
   return (
-    <div ref={setNodeRef} style={style} className="relative pl-2 hems-wide:pl-3">
+    <div ref={setNodeRef} style={style} className="relative pl-5 hems-wide:pl-6">
       {!disabled ? (
         <button
           type="button"
-          data-led-model-select="true"
+          data-led-model-drag="true"
           {...attributes}
           {...listeners}
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
           }}
-          className="absolute left-0 top-5 z-30 flex h-11 w-4 cursor-grab touch-none items-center justify-center rounded-r-md bg-white/95 text-gray-400 shadow-sm ring-1 ring-gray-200 hover:bg-gray-50 hover:text-red-500 active:cursor-grabbing"
+          className="absolute left-0 top-2 z-30 flex h-8 w-4 cursor-grab touch-none items-center justify-center rounded-r-md bg-white/95 text-gray-400 shadow-sm ring-1 ring-gray-200 hover:bg-gray-50 hover:text-red-500 active:cursor-grabbing"
           aria-label="Drag to reorder LED model"
           title="Drag to reorder model"
         >
-          <span className="h-7 w-1 rounded-full bg-current" />
+          <span className="h-5 w-1 rounded-full bg-current" />
         </button>
       ) : null}
       {children}
@@ -2745,12 +1777,12 @@ function SortableLedModel({
 }
 
 function LedModelCard({
-  model, brand, modelName, editable, reorderable, selectedModel, onSelectModel,
+  model, brand, modelName, editable, reorderable,
   selectedRowId, onSelectRow, onRowsReorder, getReportHref, allocationsByRow,
   activeDraftList, onAddToList,
 }: {
   model: MatrixModel; brand: string; modelName: string; editable: boolean;
-  reorderable: boolean; selectedModel: boolean; onSelectModel: () => void;
+  reorderable: boolean;
   selectedRowId: string | null; onSelectRow: (rowId: string) => void;
   onRowsReorder: (modelId: string, activeId: string, overId: string) => Promise<void>;
   getReportHref: (rowId: string) => string;
@@ -2765,31 +1797,14 @@ function LedModelCard({
   }
   return (
     <InventoryStockCard recordType={"matrix_model"} recordId={model.id} data-led-model-card="true"
-      onClick={(event)=>{
-        if (!editable || activeDraftList || document.documentElement.dataset.hemsLayout!=="desktop") return;
-        if ((event.target as Element).closest("a,button,input,select,textarea,label")) return;
-        onSelectModel();
-      }}
-      className={`rounded-2xl border bg-white p-3 transition hems-wide:p-4 ${selectedModel ? "border-black ring-2 ring-black" : "border-gray-200"}`}>
-      <div data-hems-block-header data-hems-padded-block="ledscreen" className="mb-3 flex min-w-0 items-center justify-between gap-2">
-        <button type="button" data-led-model-select="true" onClick={onSelectModel}
-          className="relative min-w-0 flex-1 cursor-pointer text-left">
-          <h2 className="truncate text-[13px] text-gray-900 hems-wide:text-[15px]" style={{lineHeight:1.1}}>
-            <span className="font-bold">{brand}</span>{modelName ? <span>{` ${modelName}`}</span> : null}
-          </h2>
-          {model.description ? <p className="mt-1 whitespace-pre-line break-words text-[8px] leading-3 text-gray-500 hems-wide:text-[9px]">{model.description}</p> : null}
-        </button>
-        {editable && !activeDraftList ? <button type="button" data-led-model-select="true"
-          aria-label={`Open ${model.name} tools`} onClick={onSelectModel}
-          className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full border border-gray-300 bg-white text-base font-bold text-gray-700 shadow-sm hems-wide:hidden">⋮</button> : null}
-      </div>
-      {rows.length === 0 ? <p className="py-3 text-[10px] text-gray-400">No cabinet sizes yet.</p> :
+      className="relative min-w-0">
+      {rows.length === 0 ? <p className="py-3 text-[10px] text-gray-400">{model.name} · No cabinet sizes yet.</p> :
         <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
           <SortableContext items={rows.map(row=>row.id)} strategy={verticalListSortingStrategy}>
-            <div className="space-y-2">
+            <div className="space-y-3">
               {rows.map(row=><SortableCabinetRow key={row.id} id={row.id} disabled={!reorderable}>
                 <LedCabinetInventoryItem row={row} brand={brand} modelName={modelName}
-                  searchName={model.name} editable={editable} selected={selectedRowId===row.id}
+                  searchName={model.name} description={model.description} editable={editable} selected={selectedRowId===row.id}
                   onSelect={()=>onSelectRow(row.id)} reportHref={getReportHref(row.id)}
                   allocations={allocationsByRow[row.id]??[]} activeDraftList={activeDraftList}
                   onAddToList={()=>onAddToList(row)}/>
@@ -2859,10 +1874,10 @@ function SortableCabinetRow({
 }
 
 function LedCabinetInventoryItem({
-  row, brand, modelName, searchName, editable, selected, onSelect, reportHref,
+  row, brand, modelName, searchName, description, editable, selected, onSelect, reportHref,
   allocations, activeDraftList, onAddToList,
 }: {
-  row: MatrixRow; brand: string; modelName: string; searchName: string;
+  row: MatrixRow; brand: string; modelName: string; searchName: string; description?: string | null;
   editable: boolean; selected: boolean; onSelect: () => void; reportHref: string;
   allocations: ActiveAllocation[]; activeDraftList: EquipmentList | null; onAddToList: () => void;
 }) {
@@ -2893,6 +1908,7 @@ function LedCabinetInventoryItem({
               <div className="block break-words text-[10px] text-gray-900 hems-wide:text-[11px]">
                 <span className="font-bold">{brand}</span>{modelName ? <span>{` ${modelName}`}</span> : null}
               </div>
+              {description ? <p className="mt-1 whitespace-pre-line break-words text-[8px] leading-3 text-gray-500 hems-wide:text-[9px]">{description}</p> : null}
               <p className="mt-1 break-words text-[8px] leading-4 text-gray-500 hems-wide:text-[9px]">
                 {[row.cabinet_model,row.size].filter(Boolean).join(" · ")}
               </p>
@@ -2921,7 +1937,7 @@ function LedCabinetInventoryItem({
             className="flex h-7 w-7 items-center justify-center rounded-full bg-black text-base font-bold text-white hover:bg-gray-800">+</button> : null}
           {editable && !activeDraftList ? <button type="button" onClick={onSelect}
             aria-label={`Open ${searchName} ${row.cabinet_model||row.size} tools`}
-            className="flex h-7 w-7 items-center justify-center rounded-full border border-gray-300 text-base text-gray-700 hover:bg-gray-50 hems-wide:hidden">⋮</button> : null}
+            className="flex h-7 w-7 items-center justify-center rounded-full border border-gray-300 text-base text-gray-700 hover:bg-gray-50">⋮</button> : null}
         </div>
       </div>
     </InventoryStockCard>
