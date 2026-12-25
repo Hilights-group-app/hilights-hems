@@ -12,6 +12,9 @@ import { isSerialAvailabilityError, readDispatchUnitIssues, type DispatchUnitIss
 import { createBrowserId } from "@/lib/browserId";
 import { draftGroupRank, moveDraftGroup } from "@/lib/draftItemOrder";
 import { orderLightingGroups, sortByFixtureId } from "@/lib/equipmentListOrder";
+import { listSection,orderListSections } from "@/lib/listSections";
+import { useListSectionCatalog } from "@/lib/useListSectionCatalog";
+import listRowsStyles from "./EquipmentListRows.module.css";
 
 import {
   ArrowLeft,
@@ -73,6 +76,8 @@ import ActiveListQuantity from "@/components/ActiveListQuantity";
 import ActiveListEquipmentTable from "@/components/ActiveListEquipmentTable";
 import ReceivedCorrectionAction from "@/components/ReceivedCorrectionAction";
 import ReceivedCorrectionDialog from "@/components/ReceivedCorrectionDialog";
+import MaintenanceReceiptDialog from "@/components/MaintenanceReceiptDialog";
+import { maintenanceTestPayload } from "@/lib/maintenanceReceipt";
 import MissingEquipmentDialog from "@/components/MissingEquipmentDialog";
 import LocalEventHeaderEdit from "@/components/LocalEventHeaderEdit";
 import DryHireHeaderEdit from "@/components/DryHireHeaderEdit";
@@ -435,7 +440,7 @@ function formatSquareMetres(value: number) {
 }
 
 function formatUnitQuantity(value: number) {
-  return `${value} ${value === 1 ? "Unit" : "Units"}`;
+  return String(value);
 }
 
 function unitLabel(item: EquipmentListItem) {
@@ -867,6 +872,8 @@ export default function EquipmentListDetailsClient({
   const [maintenanceActionId, setMaintenanceActionId] = useState<string | null>(
     null,
   );
+  const [maintenanceReceipt,setMaintenanceReceipt]=useState<MaintenanceWorkflowRequest|null>(null);
+  useEffect(()=>{setMaintenanceReceipt(null);},[listId,currentUserId]);
   const listReadVersion = useRef(0);
 
   useEffect(() => {
@@ -1018,8 +1025,10 @@ export default function EquipmentListDetailsClient({
   async function refreshMaintenanceRequests() {
     if (list?.list_type !== "maintenance") {
       setMaintenanceRequests([]);
-      return;
+      return false;
     }
+
+    const owner=getUserId(),targetList=list.id;
 
     const { data, error: requestsError } = await supabase
       .from("maintenance_requests")
@@ -1030,17 +1039,20 @@ export default function EquipmentListDetailsClient({
       .eq("source_type", "maintenance")
       .order("created_at", { ascending: true });
 
+    if(owner!==getUserId()||dispatchContext.current.listId!==targetList)return false;
+
     if (requestsError) {
       console.error("load maintenance workflow requests error", requestsError);
       setError(
         "The repair workflow could not be loaded. Check the maintenance access SQL update.",
       );
-      return;
+      return false;
     }
 
     setMaintenanceRequests(
       (data ?? []) as MaintenanceWorkflowRequest[],
     );
+    return true;
   }
 
   useEffect(() => {
@@ -1125,10 +1137,11 @@ export default function EquipmentListDetailsClient({
     }
   }, [items, list, listId, loading]);
 
+  const sectionCatalog=useListSectionCatalog();
   const groups = useMemo(() => groupItems(items), [items]);
   const sortedGroups = useMemo(
     () =>
-      orderLightingGroups([...groups].sort((left, right) => {
+      orderListSections(orderLightingGroups([...groups].sort((left, right) => {
         const leftRank = draftGroupRank(left.items);
         const rightRank = draftGroupRank(right.items);
         if (leftRank !== rightRank) return leftRank < rightRank ? -1 : 1;
@@ -1146,7 +1159,7 @@ export default function EquipmentListDetailsClient({
           return left.displayName.localeCompare(right.displayName, undefined, { numeric: true });
         }
         return left.displayName.localeCompare(right.displayName);
-      })),
+      }))),
     [groups],
   );
   const visibleGroups = useMemo(()=>list
@@ -1225,7 +1238,7 @@ export default function EquipmentListDetailsClient({
     const customMove = Boolean(isDraft && targetCategory && source?.items.every((item) => item.metadata?.custom_item === true));
     const category = targetCategory === "equipment" ? "other" : targetCategory;
     const categoryChanged = customMove && source && metadataText(source.items[0], "category").toLowerCase() !== category;
-    const next = orderLightingGroups(moveDraftGroup(sortedGroups, dragGroupKey, targetKey, position), true);
+    const next = orderListSections(orderLightingGroups(moveDraftGroup(sortedGroups, dragGroupKey, targetKey, position), true));
     clearDraftDrag();
     if (!categoryChanged && (next === sortedGroups || next.every((group, i) => group.key === sortedGroups[i].key))) return;
     const version = ++draftOrderVersion.current;
@@ -1442,46 +1455,13 @@ export default function EquipmentListDetailsClient({
   }
 
   async function receiveMaintenanceItem(request: MaintenanceWorkflowRequest) {
-    if (!canReceiveMaintenance || maintenanceActionId) return;
-
-    const remaining = Math.max(
-      0,
-      (Number(request.quantity) || 0) -
-        (Number(request.received_quantity) || 0),
-    );
-    if (remaining === 0) return;
-
-    const confirmed = window.confirm(
-      `Mark ${request.display_name} (${remaining} unit${remaining === 1 ? "" : "s"}) as received from repair? It will stay unavailable until it is tested.`,
-    );
-    if (!confirmed) return;
-
-    setMaintenanceActionId(request.id);
-    setError("");
-    setMessage("");
-
-    try {
-      const { error: receiveError } = await supabase.rpc(
-        "receive_maintenance_list_item",
-        { p_request_id: request.id },
-      );
-      if (receiveError) throw receiveError;
-
-      await refreshMaintenanceRequests();
-      setMessage("Item received. It is still unavailable and awaiting test.");
-      window.dispatchEvent(new CustomEvent("hems:maintenance-requests-change"));
-    } catch (receiveError: any) {
-      console.error("receive maintenance item error", receiveError);
-      setError(
-        receiveError?.message || "The repaired item could not be received.",
-      );
-    } finally {
-      setMaintenanceActionId(null);
-    }
+    if(!canReceiveMaintenance||maintenanceActionId||maintenanceReceipt||request.quantity<=request.received_quantity
+      ||!['sent','received'].includes(request.status))return;
+    setError("");setMessage("");setMaintenanceReceipt(request);
   }
 
   async function testMaintenanceItem(request: MaintenanceWorkflowRequest) {
-    if (!canTestMaintenance(request) || maintenanceActionId) return;
+    if (!canTestMaintenance(request) || maintenanceActionId || maintenanceReceipt) return;
 
     const testable = Math.max(
       0,
@@ -1501,8 +1481,8 @@ export default function EquipmentListDetailsClient({
 
     try {
       const { error: testError } = await supabase.rpc(
-        "test_maintenance_list_item",
-        { p_request_id: request.id },
+        "hems_test_received_maintenance",
+        maintenanceTestPayload(request),
       );
       if (testError) throw testError;
 
@@ -1511,7 +1491,7 @@ export default function EquipmentListDetailsClient({
         refreshMaintenanceRequests(),
       ]);
       setMessage(
-        "Test completed. The equipment is Available again; the list closes automatically after every item passes.",
+        "Received batch tested and returned to Available. The list closes after every item is received and tested.",
       );
       window.dispatchEvent(new CustomEvent("hems:maintenance-requests-change"));
       window.dispatchEvent(
@@ -2111,12 +2091,11 @@ export default function EquipmentListDetailsClient({
     }
 
     const body: any[] = [];
-    let previousCategory = "";
+    let previousSection = "";
 
     for (const group of pdfGroups) {
       const firstItem = group.items[0];
-      const rawCategory = categoryLabel(metadataText(firstItem, "category"));
-      const category = rawCategory.toLowerCase() === "rigging" ? "Truss & Rigging" : rawCategory;
+      const section=listSection(firstItem,sectionCatalog);
       const quantity = group.items.reduce(
         (total, item) => total + (item.requested_quantity || 0),
         0,
@@ -2145,10 +2124,10 @@ export default function EquipmentListDetailsClient({
         group.displayName,
       );
 
-      if (category !== previousCategory) {
+      if (section.key !== previousSection) {
         body.push([
           {
-            content: category.toUpperCase(),
+            content: section.label.toUpperCase(),
             colSpan: 6,
             rowKind: "category",
             styles: {
@@ -2156,13 +2135,13 @@ export default function EquipmentListDetailsClient({
               textColor: [30, 32, 36],
               fontStyle: "bold",
               fontSize: 9.2,
-              cellPadding: { top: 1.45, right: 3, bottom: 1.45, left: 4.5 },
+              cellPadding: { top: 0.95, right: 3, bottom: 0.95, left: 4.5 },
               lineColor: [205, 208, 213],
               lineWidth: { top: 0.12, bottom: 0.12 },
             },
           },
         ]);
-        previousCategory = category;
+        previousSection = section.key;
       }
 
       const blockDetail =
@@ -2201,10 +2180,10 @@ export default function EquipmentListDetailsClient({
       const photoKey = group.key;
       const hasItemPhoto = itemPhotos.has(photoKey);
       const itemRowHeight = hasItemPhoto
-        ? 12.5
+        ? 9.5
         : displayParts.cabinetDetail
-          ? 10.5
-          : 8.5;
+          ? 8.5
+          : 6.5;
 
       body.push([
         {
@@ -2225,10 +2204,10 @@ export default function EquipmentListDetailsClient({
             textColor: [22, 24, 28],
             minCellHeight: itemRowHeight,
             cellPadding: {
-              top: hasItemPhoto ? 3.3 : 2.8,
+              top: 1.5,
               right: 3,
-              bottom: hasItemPhoto ? 3.3 : 2.8,
-              left: hasItemPhoto ? 15 : 3,
+              bottom: 1.5,
+              left: hasItemPhoto ? 12 : 3,
             },
             lineWidth: hasDetailRows ? 0 : { bottom: 0.15 },
           },
@@ -2247,9 +2226,9 @@ export default function EquipmentListDetailsClient({
             textColor: [22, 24, 28],
             minCellHeight: itemRowHeight,
             cellPadding: {
-              top: hasItemPhoto ? 3.3 : 2.8,
+              top: 1.5,
               right: hasAreaDetail ? 1.8 : 3,
-              bottom: hasItemPhoto ? 3.3 : 2.8,
+              bottom: 1.5,
               left: hasAreaDetail ? 1.2 : 3,
             },
             lineWidth: hasDetailRows ? 0 : { bottom: 0.15 },
@@ -2267,7 +2246,7 @@ export default function EquipmentListDetailsClient({
               textColor: [80, 80, 80],
               fontStyle: "normal",
               fontSize: 6.5,
-              cellPadding: { top: 1.0, right: 4, bottom: 1.5, left: hasItemPhoto ? 15 : 3 },
+              cellPadding: { top: 0.6, right: 4, bottom: 0.8, left: hasItemPhoto ? 12 : 3 },
               lineColor: [236, 236, 236],
               lineWidth: { bottom: 0.08 },
             },
@@ -2327,7 +2306,7 @@ export default function EquipmentListDetailsClient({
                 textColor: [45, 45, 45],
                 fontStyle: "normal",
                 fontSize: 7,
-                cellPadding: { top: 1.0, right: 3, bottom: 1.8, left: hasItemPhoto ? 15 : 3 },
+                cellPadding: { top: 1.0, right: 3, bottom: 1.8, left: hasItemPhoto ? 12 : 3 },
                 lineColor: [235, 235, 235],
                 lineWidth: { bottom: 0.1 },
               },
@@ -2395,13 +2374,13 @@ export default function EquipmentListDetailsClient({
     autoTable(pdf, {
       startY: tableStartY,
       body: activePdf ? activePdf.body : body,
-      head: activePdf?.head,
+      head: activePdf?.head || [[{content:"Items",colSpan:5},{content:"Qty",styles:{halign:"right"}}]],
       theme: "plain",
       styles: {
         font: "helvetica",
         fontSize: 7.2,
         textColor: [55, 55, 55],
-        cellPadding: { top: 2.5, right: 3, bottom: 2.5, left: 3 },
+        cellPadding: { top: 1.3, right: 3, bottom: 1.3, left: 3 },
         lineColor: [232, 232, 232],
         lineWidth: { bottom: 0.15 },
         overflow: "linebreak",
@@ -2415,7 +2394,7 @@ export default function EquipmentListDetailsClient({
         5: { cellWidth: 26, halign: "right" },
       },
       rowPageBreak: "avoid",
-      showHead: activePdf ? "everyPage" : "never",
+      showHead: "everyPage",
       headStyles: { fillColor:[245,246,248],textColor:[75,80,90],fontSize:7.2,fontStyle:"bold" },
       margin: { left: 14, right: 14, bottom: 12 },
       didDrawCell: (hookData: any) => {
@@ -2441,14 +2420,14 @@ export default function EquipmentListDetailsClient({
         }
 
         if (raw?.rowKind === "item") {
-          const textX = hookData.cell.x + (raw.photoKey ? 15 : 3);
+          const textX = hookData.cell.x + (raw.photoKey ? 12 : 3);
           const textWidth = Math.max(
             10,
-            hookData.cell.width - (raw.photoKey ? 18 : 6),
+            hookData.cell.width - (raw.photoKey ? 15 : 6),
           );
           const hasCabinetText = Boolean(raw.cabinetText);
           const mainY = hasCabinetText
-            ? hookData.cell.y + 4.15
+            ? hookData.cell.y + 3.3
             : hookData.cell.y + hookData.cell.height / 2 + 1.05;
           const fitText = (value: string, maxWidth: number) => {
             const clean = value.trim();
@@ -2503,7 +2482,7 @@ export default function EquipmentListDetailsClient({
             pdf.text(
               fitText(raw.cabinetText, textWidth),
               textX,
-              mainY + 3.35,
+              mainY + 2.8,
             );
           }
 
@@ -2511,7 +2490,7 @@ export default function EquipmentListDetailsClient({
           const photo = itemPhotos.get(raw.photoKey);
           if (!photo) return;
 
-          const boxSize = 9;
+          const boxSize = 7;
           const boxX = hookData.cell.x + 3;
           const boxY =
             hookData.cell.y + Math.max(1, (hookData.cell.height - boxSize) / 2);
@@ -2928,6 +2907,15 @@ export default function EquipmentListDetailsClient({
         />
       ) : null}
 
+      {maintenanceReceipt&&maintenanceReceipt.list_id===list.id?<MaintenanceReceiptDialog
+        key={`${list.id}:${maintenanceReceipt.id}`} request={maintenanceReceipt} reference={list.reference} allowed={canReceiveMaintenance}
+        onClose={()=>setMaintenanceReceipt(null)} onRefresh={refreshMaintenanceRequests}
+        onSaved={async()=>{
+          window.dispatchEvent(new CustomEvent("hems:maintenance-requests-change"));
+          if(!await refreshMaintenanceRequests())return false;
+          setMaintenanceReceipt(null);setMessage("Receipt saved. Received equipment is awaiting test; the remainder stays at the repair company.");return true;
+        }}/>:null}
+
       {correctionItem && correctionItem.list_id === list.id ? (
         <ReceivedCorrectionDialog key={`${list.id}:${correctionItem.id}`} list={list} item={correctionItem}
           onClose={() => setCorrectionItem(null)}
@@ -3251,6 +3239,7 @@ export default function EquipmentListDetailsClient({
               const total = Number(request.quantity) || 0;
               const busy = maintenanceActionId === request.id;
               const awaitingTest = Math.max(0, received - tested);
+              const atRepair = Math.max(0,total-received);
 
               return (
                 <div
@@ -3272,6 +3261,8 @@ export default function EquipmentListDetailsClient({
                       <span>{received}/{total} Received</span>
                       <span>·</span>
                       <span>{tested}/{total} Tested</span>
+                      {atRepair>0?<><span>·</span><span>{atRepair} at repair company</span></>:null}
+                      {awaitingTest>0?<><span>·</span><span>{awaitingTest} awaiting test</span></>:null}
                     </div>
                   </div>
 
@@ -3287,11 +3278,11 @@ export default function EquipmentListDetailsClient({
                       </Link>
                     ) : null}
 
-                    {request.status === "sent" && canReceiveMaintenance ? (
+                    {atRepair>0 && ['sent','received'].includes(request.status) && canReceiveMaintenance ? (
                       <button
                         type="button"
                         onClick={() => void receiveMaintenanceItem(request)}
-                        disabled={Boolean(maintenanceActionId)}
+                        disabled={Boolean(maintenanceActionId||maintenanceReceipt)}
                         className="inline-flex items-center gap-1 rounded-lg bg-black px-2.5 py-1.5 text-[9px] font-bold text-white hover:bg-gray-800 disabled:opacity-50"
                       >
                         {busy ? <Loader2 size={10} className="animate-spin" /> : null}
@@ -3303,7 +3294,7 @@ export default function EquipmentListDetailsClient({
                       <button
                         type="button"
                         onClick={() => void testMaintenanceItem(request)}
-                        disabled={Boolean(maintenanceActionId)}
+                        disabled={Boolean(maintenanceActionId||maintenanceReceipt)}
                         className="inline-flex items-center gap-1 rounded-lg bg-green-600 px-2.5 py-1.5 text-[9px] font-bold text-white hover:bg-green-700 disabled:opacity-50"
                       >
                         {busy ? (
@@ -3431,6 +3422,7 @@ export default function EquipmentListDetailsClient({
           </button>)}
           <span className="self-center text-[10px] text-gray-500">PDF follows this filter</span>
         </div> : null}
+        {visibleGroups.length>0&&!showReturnQuantities?<div className={listRowsStyles.header} data-list-column-head><span>Items</span><span>Qty</span></div>:null}
         {visibleGroups.length === 0 ? (
           <div className="m-4 rounded-xl border border-dashed border-gray-300 px-4 py-12 text-center">
             <div className="text-sm font-semibold text-gray-700">{activeListFilter === "all" ? "List is empty" : `No ${ACTIVE_LIST_FILTER_LABELS[activeListFilter]} items`}</div>
@@ -3454,12 +3446,12 @@ export default function EquipmentListDetailsClient({
             presentGroup={(group) => {
               const item = group.items[0];
               const generic = item.inventory_record_type === "matrix_model" || item.metadata?.matrix_source === "generic";
-              const label = categoryLabel(metadataText(item, "category"));
+              const section=listSection(item,sectionCatalog);
               const contents = item.inventory_record_type === "matrix_model" && metadataText(item, "item_type") === "rack"
                 ? rackRowsByModel[item.inventory_record_id] || [] : [];
               return {
                 ...equipmentDisplayParts(item, group.displayName),
-                category: label === "Rigging" ? "Truss & Rigging" : label,
+                category:section.label,sectionKey:section.key,
                 photoUrl: metadataText(item, "photo_url"),
                 description: draftDescriptions[draftDescriptionKey(item)] || "",
                 secondary: [group.blockName && !generic ? `Block: ${group.blockName}` : "", metadataText(item, "notes")].filter(Boolean).join(" · "),
@@ -3524,15 +3516,8 @@ export default function EquipmentListDetailsClient({
               const category = metadataText(firstItem, "category");
               const subcategory = metadataText(firstItem, "subcategory");
               const currentCategoryLabel = categoryLabel(category);
-              const previousCategoryLabel =
-                groupIndex > 0
-                  ? categoryLabel(
-                      metadataText(
-                        visibleGroups[groupIndex - 1].items[0],
-                        "category",
-                      ),
-                    )
-                  : "";
+              const currentSection=listSection(firstItem,sectionCatalog);
+              const previousSection=groupIndex>0?listSection(visibleGroups[groupIndex-1].items[0],sectionCatalog):null;
               const sourceItemId =
                 metadataText(firstItem, "item_id") || firstItem.parent_record_id || "";
               const photoUrl = metadataText(firstItem, "photo_url");
@@ -3547,9 +3532,9 @@ export default function EquipmentListDetailsClient({
 
               return (
                 <Fragment key={group.key}>
-                {currentCategoryLabel !== previousCategoryLabel ? (
-                  <div className="bg-gray-50 px-4 py-2 text-[9px] font-bold uppercase tracking-wide text-gray-600 sm:px-5">
-                    {currentCategoryLabel === "Rigging" ? "Truss & Rigging" : currentCategoryLabel}
+                {currentSection.key !== previousSection?.key ? (
+                  <div data-list-section={currentSection.key} className="bg-gray-50 px-4 py-1 text-[9px] font-bold uppercase tracking-wide text-gray-600 sm:px-5">
+                    {currentSection.label}
                   </div>
                 ) : null}
                 <div
@@ -3572,7 +3557,7 @@ export default function EquipmentListDetailsClient({
                     const rect = event.currentTarget.getBoundingClientRect();
                     void saveDraftGroupOrder(group.key, event.clientY < rect.top + rect.height / 2 ? "before" : "after", currentCategoryLabel.toLowerCase());
                   }}
-                  className={`relative px-3 py-2.5 transition hover:bg-gray-50 sm:px-5 ${dispatchIssues.some((issue) => group.items.some((item) => item.id === issue.itemId)) ? "bg-red-50 ring-1 ring-inset ring-red-300" : ""} ${dragGroupKey === group.key ? "opacity-50" : ""}`}
+                  className={`relative px-3 py-1.5 transition hover:bg-gray-50 sm:px-5 ${dispatchIssues.some((issue) => group.items.some((item) => item.id === issue.itemId)) ? "bg-red-50 ring-1 ring-inset ring-red-300" : ""} ${dragGroupKey === group.key ? "opacity-50" : ""}`}
                 >
                   {dispatchIssues.filter((issue) => group.items.some((item) => item.id === issue.itemId)).map((issue) => (
                     <p key={issue.itemId} id={`dispatch-unit-${issue.itemId}`} tabIndex={-1}
@@ -3599,17 +3584,17 @@ export default function EquipmentListDetailsClient({
                       <img
                         src={photoUrl}
                         alt={group.displayName}
-                        className="h-10 w-10 shrink-0 rounded-lg border border-gray-100 bg-white object-cover"
+                        className="h-8 w-8 shrink-0 rounded-md border border-gray-100 bg-white object-cover"
                       />
                     ) : (
-                      <div className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-gray-100 text-gray-400">
+                      <div className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-gray-100 text-gray-400">
                         <PackageCheck size={16} />
                       </div>
                     )}
 
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div className="min-w-0 flex-1">
+                      <div className={listRowsStyles.row}>
+                        <div className={listRowsStyles.details}>
                           {isDraft && canEditDraft && firstItem.metadata?.custom_item === true ? (
                             <CustomDraftItemInline key={firstItem.id} name={firstItem.display_name}
                               notes={metadataText(firstItem, "notes")} disabled={savingDraftOrder || submitting}
@@ -3683,26 +3668,8 @@ export default function EquipmentListDetailsClient({
                           ) : null}
                         </div>
 
-                        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
-                          {canChangeItems && !isMatrixChildCollection && (isMatrixRow || isGenericMatrixModel || isCustomItem) ? (
-                            <button type="button" onClick={() => void removeItem(firstItem.id)}
-                              disabled={Boolean(removingItemId)} aria-label={`Remove ${group.displayName} from list`}
-                              title={`Remove ${group.displayName}`}
-                              className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-gray-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-50">
-                              {removingItemId === firstItem.id ? <Loader2 size={10} className="animate-spin" /> : <X size={10} />}
-                            </button>
-                          ) : null}
-                          {isSerializedGroup && canChangeItems ? (
-                            <button type="button" onClick={() => void removeSerializedGroup(group)}
-                              disabled={Boolean(removingItemId) || submitting}
-                              aria-label={`Remove all ${group.items.length} serial units of ${group.displayName} from list`}
-                              title="Remove all serial units of this item"
-                              className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-gray-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-50">
-                              {removingItemId === firstItem.id ? <Loader2 size={10} className="animate-spin" /> : <X size={10} />}
-                            </button>
-                          ) : null}
                           {!isMatrixChildCollection ? (
-                          <div className="flex min-w-[72px] flex-col items-end justify-end gap-1">
+                          <div className={listRowsStyles.quantity}>
                             {canEditQuantity ? (
                               <div className="flex items-center justify-end gap-1">
                                 <input
@@ -3745,13 +3712,7 @@ export default function EquipmentListDetailsClient({
                                   aria-label={`Quantity for ${group.displayName}`}
                                   className="h-7 w-16 rounded-lg border border-gray-300 bg-white px-2 text-right text-[10px] font-bold text-gray-900 outline-none focus:border-black disabled:bg-gray-100"
                                 />
-                                <span className="whitespace-nowrap text-[8px] font-semibold text-gray-600">
-                                  {hasSquareMetreQuantity
-                                    ? "SQM"
-                                    : firstItem.requested_quantity === 1
-                                      ? "Unit"
-                                      : "Units"}
-                                </span>
+                                {hasSquareMetreQuantity?<span className="whitespace-nowrap text-[8px] font-semibold text-gray-600">SQM</span>:null}
                                 {updatingItemId === firstItem.id ? (
                                   <Loader2
                                     size={11}
@@ -3798,6 +3759,25 @@ export default function EquipmentListDetailsClient({
                               </div>
                             ) : null}
                           </div>
+                          ) : null}
+
+                        <div className={listRowsStyles.tools}>
+                          {canChangeItems && !isMatrixChildCollection && (isMatrixRow || isGenericMatrixModel || isCustomItem) ? (
+                            <button type="button" onClick={() => void removeItem(firstItem.id)}
+                              disabled={Boolean(removingItemId)} aria-label={`Remove ${group.displayName} from list`}
+                              title={`Remove ${group.displayName}`}
+                              className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-gray-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-50">
+                              {removingItemId === firstItem.id ? <Loader2 size={10} className="animate-spin" /> : <X size={10} />}
+                            </button>
+                          ) : null}
+                          {isSerializedGroup && canChangeItems ? (
+                            <button type="button" onClick={() => void removeSerializedGroup(group)}
+                              disabled={Boolean(removingItemId) || submitting}
+                              aria-label={`Remove all ${group.items.length} serial units of ${group.displayName} from list`}
+                              title="Remove all serial units of this item"
+                              className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-gray-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-50">
+                              {removingItemId === firstItem.id ? <Loader2 size={10} className="animate-spin" /> : <X size={10} />}
+                            </button>
                           ) : null}
 
                           {!isMatrixChildCollection && !isSerializedGroup && canReceiveReturns
@@ -3958,11 +3938,7 @@ export default function EquipmentListDetailsClient({
                                         aria-label={`Quantity for ${rowLabel}`}
                                         className="h-7 w-14 rounded-lg border border-gray-300 bg-white px-2 text-right text-[10px] font-bold text-gray-900 outline-none focus:border-black disabled:bg-gray-100"
                                       />
-                                      <span className="text-[8px] font-semibold text-gray-600">
-                                        {item.requested_quantity === 1
-                                          ? "Unit"
-                                          : "Units"}
-                                      </span>
+
                                     </div>
                                   ) : showReturnQuantities && item.metadata?.custom_item !== true ? (
                                     <ActiveListQuantity items={[item]} compact />

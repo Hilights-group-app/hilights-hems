@@ -17,17 +17,17 @@ export async function refreshCompanyInventoryTotals(){
  const version=generation,owner=snapshot.owner,branch=snapshot.branch;
  running=(async()=>{
   try{
-   const {data,error}=await createClient().rpc("hems_inventory_company_totals").abortSignal(AbortSignal.timeout(12000));
+   const {data,error}=await createClient().rpc("hems_inventory_local_totals").abortSignal(AbortSignal.timeout(12000));
    if(version!==generation||owner!==getUserId()||branch!==workspaceBranch())return;
-   if(error||data?.version!==1||data.branch!==branch||!Array.isArray(data.rows))throw Error("Company stock totals unavailable");
+   if(error||data?.version!==1||data.branch!==branch||!Array.isArray(data.rows))throw Error("Local stock totals unavailable");
    const rows:Record<string,CompanyStock>={};
    for(const row of data.rows){
-    if(!["item","matrix_model","matrix_row"].includes(row.record_type)||typeof row.record_id!=="string"||![row.local_total,row.peer_total,row.total].every(n=>Number.isSafeInteger(n)&&n>=0)||row.total!==row.local_total+row.peer_total)throw Error("Invalid company stock totals");
+    if(!["item","matrix_model","matrix_row"].includes(row.record_type)||typeof row.record_id!=="string"||![row.local_total,row.peer_total,row.total].every(n=>Number.isSafeInteger(n)&&n>=0)||row.peer_total!==0||row.total!==row.local_total)throw Error("Invalid local stock totals");
     rows[row.record_type+":"+row.record_id]=row;
    }
    lastRead=Date.now();snapshot={owner,branch,rows,error:""};emit();
   }catch{
-   if(version===generation){snapshot={...snapshot,rows:{},error:"Company totals unavailable"};emit();}
+   if(version===generation){snapshot={...snapshot,rows:{},error:"Local totals unavailable"};emit();}
   }
  })().finally(()=>{running=null;if(listeners.size&&(snapshot.owner!==(getUserId()||"")||snapshot.branch!==workspaceBranch()||version!==generation))void refreshCompanyInventoryTotals();});
  return running;

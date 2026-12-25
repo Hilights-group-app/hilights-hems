@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { stripTypeScriptTypes } = require('node:module');
 const order = require('../lib/equipmentListOrder.ts');
+const sections = require('./helpers/assistant-harness.cjs').loader()('lib/listSections.ts');
 const cableDisplay = require('../lib/listCableDisplay.ts');
 const { draftGroupRank, moveDraftGroup } = require('../lib/draftItemOrder.ts');
 const { listReturnQuantities } = require('../lib/listReturnQuantities.ts');
@@ -50,7 +51,7 @@ const group = item => ({ key: item.id, displayName: item.display_name, blockName
 function pageGroups(items) {
   const groups = groupItems(items);
   return compile(section(source, '  const sortedGroups = useMemo(', '  const visibleGroups = useMemo('), {
-    groups, useMemo: fn => fn(), draftGroupRank, metadataText, ...labels, ...order,
+    groups, useMemo: fn => fn(), draftGroupRank, metadataText, ...labels, ...order,...sections,
   }, 'sortedGroups');
 }
 function sidebarGroups(activeListItems) {
@@ -221,7 +222,7 @@ async function pdfRows(items, list_type, status) {
   const pdf = new Proxy({}, { get: (_target, key) => key === 'getNumberOfPages' ? () => 1
     : key === 'splitTextToSize' ? value => [String(value)] : key === 'getTextWidth' ? value => String(value).length : () => {} });
   const deps = {
-    list, ...activePdf, ...labelFunctions, ...labels, metadataText,
+    list, ...activePdf, ...labelFunctions, ...labels,...sections,sectionCatalog:undefined,metadataText,
     sortedGroups: pageGroups(items), activeListFilter: 'all', getUserId: () => 'owner',
     dispatchContext: { current: { listId: list.id } }, setPdfPhotoWarnings() {},
     jspdfModule: { jsPDF: function PDF() { return pdf; } },
@@ -254,9 +255,7 @@ test('every list type and status exports one named quantity row per cable length
       assert.equal(equipment.length, 2, `${list_type} ${status}`);
       assert.deepEqual(equipment.map(row => row[0].primaryText), ['DMX cable - 5m', 'DMX cable - 10m']);
       assert.ok(equipment.every(row => row[1].content !== ''), 'no empty cable parent headings');
-      if (activePdf.showActivePdfColumns({list_type,status})) {
-        assert.deepEqual(equipment.map(row => row.slice(1).map(cell => cell.content)), [['10','7','3'], ['15','0','15']]);
-      } else assert.deepEqual(equipment.map(row => row[1].content), ['10 Units', '15 Units']);
+      assert.deepEqual(equipment.map(row => row[1].content), ['10','15']);
     }
   }
 });

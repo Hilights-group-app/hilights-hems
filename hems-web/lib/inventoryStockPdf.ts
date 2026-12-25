@@ -77,7 +77,7 @@ export async function makeInventoryStockPdf(stock: InventoryStockDocument, signa
   for(const note of stock.notes){const lines=pdf.splitTextToSize(note,182);pdf.text(lines,14,y);y+=lines.length*3+1;}
   if(!stock.rows.length){pdf.setFontSize(10);pdf.text("No equipment in this subcategory.",14,y+8);}
   const columns: {key:keyof StockCounts;label:string}[]=[{key:"total",label:"Total"},{key:"available",label:"Available"}];
-  const optional: {key:keyof StockCounts;label:string}[]=[{key:"reserved",label:"Reserved"},{key:"out",label:"Out"},{key:"ksa",label:"In KSA"},{key:"repair",label:stock.chainHoist?"Failed":"Maintenance"}];
+  const optional: {key:keyof StockCounts;label:string}[]=[{key:"reserved",label:"Reserved"},{key:"out",label:"Out"},{key:"repair",label:stock.chainHoist?"Failed":"Maintenance"}];
   columns.push(...optional.filter(column=>stock.rows.some(row=>(row.counts?.[column.key]??0)>0)));
   if(stock.chainHoist&&stock.rows.some(row=>(row.counts?.expired??0)>0))columns.push({key:"expired",label:"Expired"});
   const nameWidth=182-columns.length*14;

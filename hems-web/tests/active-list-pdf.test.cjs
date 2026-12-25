@@ -42,7 +42,7 @@ test('Maintenance reads physically received repair quantities, not tested quanti
 test('Transfer Out includes destination receipts, without double-counting counters',()=>{
  assert.deepEqual(activePdfCounts(list('transfer_out'),[line({transfer_received_quantity:5,returned_ok_quantity:2})]),{sent:'9',received:'5',out:'4'});
 });
-test('all types use the three columns for Active/Partially Returned only',()=>{
+test('all Active/Partially Returned types use live quantity counts; other statuses keep the base layout',()=>{
  for(const type of ['local_event','dry_hire','transfer_out','transfer_in','maintenance','internal_use']){
   for(const status of ['active','partially_returned'])assert.equal(showActivePdfColumns(list(type,status)),true);
   for(const status of ['draft','pending','closed','cancelled'])assert.equal(activePdfTable(list(type,status),[]),null);
@@ -56,9 +56,9 @@ test('cable lengths carry independent receipts, not a duplicated parent total',(
   [{content:'25m',quantityItems:[a]},{content:'9 Units'}],
   [{content:'50m',quantityItems:[b]},{content:'4 Units'}],
  ]);
- assert.deepEqual(result.body[0].slice(1).map(c=>c.content),['','','']);
- assert.deepEqual(result.body[1].map(c=>c.content),['25m','9','1','8']);
- assert.deepEqual(result.body[2].map(c=>c.content),['50m','4','4','0']);
+ assert.deepEqual(result.body[0].slice(1).map(c=>c.content),['']);
+ assert.deepEqual(result.body[1].map(c=>c.content),['25m','9']);
+ assert.deepEqual(result.body[2].map(c=>c.content),['50m','4']);
 });
 test('A4 table is 182mm wide; photos, category, description, serials remain',()=>{
  const row=line();const source=[
@@ -68,12 +68,12 @@ test('A4 table is 182mm wide; photos, category, description, serials remain',()=
   [{content:'ID 1 / SN ABC',rowKind:'serial'},{content:''},{content:'ID 2 / SN DEF'},{content:''},{content:''},{content:''}],
  ];const before=JSON.stringify(source);const table=activePdfTable(list(),source);
  assert.equal(Object.values(table.columnStyles).reduce((n,c)=>n+c.cellWidth,0),182);
- assert.deepEqual(table.head[0].map(c=>c.content),['Equipment','Sent','Received','Out']);
- assert.equal(table.body[0][0].colSpan,8);assert.equal(table.body[1][0].photoKey,'photo');
+ assert.deepEqual(table.head[0].map(c=>c.content),['Items','Qty']);
+ assert.equal(table.body[0][0].colSpan,6);assert.equal(table.body[1][0].photoKey,'photo');
  assert.equal(table.body[1][0].brandText,'Cyclops');assert.equal(table.body[1][0].styles.minCellHeight,12.5);
- assert.deepEqual(table.body[1].slice(1).map(cell=>cell.styles.textColor),[[23,32,46],[22,132,74],[34,84,215]]);
- assert.equal(table.body[2][0].colSpan,8);assert.equal(table.body[2][0].content,'Description\nnext line');
- assert.match(table.body[3][0].content,/ID 1.*ID 2/);assert.equal(table.body[3][0].colSpan,8);
+ assert.deepEqual(table.body[1].slice(1).map(cell=>cell.styles.textColor),[[23,32,46]]);
+ assert.equal(table.body[2][0].colSpan,5);assert.equal(table.body[2][0].content,'Description\nnext line');
+ assert.match(table.body[3].map(cell=>cell.content).join(' '),/ID 1.*ID 2/);assert.equal(table.body[3].length,6);
  assert.equal(JSON.stringify(source),before,'must not mutate the draft/original rows');
 });
 test('invalid counters cannot yield NaN or negative Out',()=>{
@@ -83,7 +83,7 @@ test('invalid counters cannot yield NaN or negative Out',()=>{
 test('download and Share PDF both use the same exporter, with repeated column headings',()=>{
  const source=fs.readFileSync(path.join(root,'components/EquipmentListDetailsClient.tsx'),'utf8');
  assert.match(source,/activePdfTable\(list,body,pdfMaintenanceReceipts,pdfFilter\)/);
- assert.match(source,/showHead: activePdf \? "everyPage" : "never"/);
+ assert.match(source,/showHead: "everyPage"/);
  assert.equal((source.match(/await createListPdf\(\)/g)||[]).length,2);
  assert.match(source,/quantityItems: group.items/);assert.match(source,/quantityItems: \[item\]/);
  assert.match(source,/\.eq\("source_type","maintenance"\)/);

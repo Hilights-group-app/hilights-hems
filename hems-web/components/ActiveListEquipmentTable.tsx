@@ -14,6 +14,7 @@ import styles from "./ActiveListEquipmentTable.module.css";
 
 export type ActiveGroupPresentation = {
   category: string;
+  sectionKey?: string;
   photoUrl: string;
   brand: string;
   model: string;
@@ -96,7 +97,7 @@ export default function ActiveListEquipmentTable(props: Props) {
     const format = (value: number) => areaUnknown ? "— SQM" : activeQuantityText(value, numbers.squareMetres);
     const missing=items.reduce((sum,item)=>sum+missingCount(item.missing_quantity)*(numbers.squareMetres?localEventLedCabinetArea(item):1),0);
     return <>
-      <td className={styles.metric} data-label="Sent" title={areaUnknown ? "Cabinet size is missing from this list. SQM cannot be calculated safely." : undefined}><span className={styles.mobileLabel}>Sent</span><span>{format(numbers.sent)}</span></td>
+      <td className={styles.metric} data-label="Qty" title={areaUnknown ? "Cabinet size is missing from this list. SQM cannot be calculated safely." : undefined}><span className={styles.mobileLabel}>Qty</span><span>{format(numbers.sent)}</span></td>
       <td className={`${styles.metric} ${styles.received}`} data-label="Received">
         <span className={styles.mobileLabel}>Received</span><span>{numbers.custom ? "—" : format(numbers.received)}</span>
         {numbers.maintenance > 0 ? <small className={styles.repairNote}>{list.list_type === "local_event" ? format(numbers.maintenance) : numbers.maintenance} to repair</small> : null}
@@ -137,15 +138,16 @@ export default function ActiveListEquipmentTable(props: Props) {
   return <div className={styles.root} data-active-equipment-table>
     <table className={styles.equipmentTable} aria-label="Active list equipment and returns">
       <colgroup><col /><col className={styles.quantityCol} /><col className={styles.quantityCol} /><col className={styles.quantityCol} /><col className={styles.actionCol} /></colgroup>
-      <thead className={styles.equipmentHead}><tr><th scope="col">Equipment</th><th scope="col">Sent</th><th scope="col">Received</th><th scope="col">Out</th><th scope="col" className={styles.actionHeading}>Actions</th></tr></thead>
+      <thead className={styles.equipmentHead}><tr><th scope="col">Items</th><th scope="col">Qty</th><th scope="col">Received</th><th scope="col">Out</th><th scope="col" className={styles.actionHeading}>Actions</th></tr></thead>
       <tbody>{groups.map((group, index) => {
         const first = group.items[0];
         if (!first) return null;
         const presentation = props.presentGroup(group), kind = activeGroupKind(group);
-        const previousCategory = index > 0 ? props.presentGroup(groups[index - 1]).category : "";
+        const previous = index>0?props.presentGroup(groups[index-1]):null;
+        const previousCategory=previous?.sectionKey||previous?.category||"";
         const open = expanded.has(group.key);
         return <Fragment key={group.key}>
-          {presentation.category !== previousCategory ? <tr className={styles.categoryRow}><th colSpan={5} scope="rowgroup">{presentation.category}</th></tr> : null}
+          {(presentation.sectionKey||presentation.category) !== previousCategory ? <tr className={styles.categoryRow} data-list-section={presentation.sectionKey||presentation.category}><th colSpan={5} scope="rowgroup">{presentation.category}</th></tr> : null}
           <tr className={`${styles.equipmentRow} ${kind === "lengths" ? styles.lengthHeading : ""}`} data-active-equipment-group={group.key}>
             <td className={styles.identityCell}>
               <div className={styles.identity}>

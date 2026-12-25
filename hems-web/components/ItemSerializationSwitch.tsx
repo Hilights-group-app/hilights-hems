@@ -17,7 +17,7 @@ export function SerializedSwitch({ checked, disabled, onChange, compact = false 
         <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${checked ? "left-[22px]" : "left-0.5"}`} />
       </button>
     </div>
-    {!compact && <p className="mt-1 text-[10px] leading-4 text-gray-500">{checked ? "Individual serials and a report page." : "Quantity only. No serials or report page."}</p>}
+    {!compact && <p className="mt-1 text-[10px] leading-4 text-gray-500">{checked ? "Individual serials and a report page." : "Quantity only. No serial selection."}</p>}
   </div>;
 }
 

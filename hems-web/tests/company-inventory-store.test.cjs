@@ -5,13 +5,13 @@ function environment(){
  const load=loader({react:{useSyncExternalStore:(subscribe,get)=>{unsubscribe.push(subscribe(()=>{}));return get();}},'@/lib/authStore':{getUserId:()=>owner},'@/lib/branchScope':{workspaceBranch:()=>branch},'@/lib/supabase/client':{createClient:()=>({rpc:()=>{calls++;return{abortSignal:()=>new Promise(done=>resolve=done)}}})}}, {window,document,navigator:{onLine:true},setInterval:()=>1,clearInterval(){}});
  const api=load('lib/useCompanyInventoryTotals.ts');return{api,get calls(){return calls;},owner(value){owner=value;},branch(value){branch=value;},reply(value){resolve({data:{version:1,branch,rows:value},error:null});},stop(){unsubscribe.forEach(fn=>fn());}};
 }
-const row={record_type:'item',record_id:'fixture',local_total:70,peer_total:30,total:100};
+const row={record_type:'item',record_id:'fixture',local_total:70,peer_total:0,total:70};
 test('many mounted cards share one read; account switches reject in-flight stock from the prior account',async()=>{
  const e=environment();for(let i=0;i<30;i++)e.api.useCompanyInventoryTotals('item','fixture');assert.equal(e.calls,1);
  e.reply([row]);await flush();assert.deepEqual(e.api.useCompanyInventoryTotals('item','fixture'),row);assert.equal(e.calls,1);
  const check=e.api.refreshCompanyInventoryTotals();e.owner('bob');e.api.useCompanyInventoryTotals('item','fixture');e.reply([row]);await check;await flush();
  assert.equal(e.api.useCompanyInventoryTotals('item','fixture'),undefined);assert.equal(e.calls,3);
- e.reply([{...row,local_total:0,peer_total:100}]);await flush();assert.equal(e.api.useCompanyInventoryTotals('item','fixture').local_total,0);e.stop();
+ e.reply([{...row,local_total:0,peer_total:0,total:0}]);await flush();assert.equal(e.api.useCompanyInventoryTotals('item','fixture').local_total,0);e.stop();
 });
 test('invalid totals do not become fake zero peer quantities or keep obsolete global counts',async()=>{
  const e=environment();e.api.useCompanyInventoryTotals('item','fixture');e.reply([row]);await flush();

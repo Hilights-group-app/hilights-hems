@@ -1412,7 +1412,7 @@ export default function SubcategoryClientLighting({
 
                 await saveSelectedFixtureName();
                 setSelectedFixtureId(it.id);
-              } else if (!isQuantityItem(it)) {
+              } else {
                 router.push(detailsHref);
               }
             }}
@@ -1524,13 +1524,13 @@ export default function SubcategoryClientLighting({
               </button>
             ) : null}
 
-            {!isQuantityItem(it) ? <Link
+            {<Link
               href={detailsHref}
               onClick={(event) => event.stopPropagation()}
               className="rounded-full border border-gray-300 bg-white px-2.5 py-1 text-[9px] font-medium text-gray-700 transition hover:border-red-200 hover:bg-red-50 hover:text-red-700"
             >
               Report
-            </Link> : null}
+            </Link>}
           </div>
 
           {editable ? (
@@ -1927,12 +1927,12 @@ export default function SubcategoryClientLighting({
       </div>
 
       <div className="grid grid-cols-1 gap-2">
-        {!isQuantityItem(selectedFixture) ? <Link
+        {<Link
           href={`/inventory/${category}/${subcategory}/${selectedFixture.id}`}
           className="rounded-xl bg-black px-3 py-2.5 text-center text-[11px] font-medium text-white hover:opacity-90"
         >
           Open Fixture / Report
-        </Link> : null}
+        </Link>}
 
         {editable ? (
           <>

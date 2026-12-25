@@ -1,12 +1,13 @@
 "use client";
 
 import InventoryRouteLoading from "@/components/InventoryRouteLoading";
-import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import type { SubcategoryType } from "@/lib/catalogStore";
 import { getSubcategoryType } from "@/lib/subcategoryRegistry";
 
+import QuantityFixtureReportClient from "@/components/QuantityFixtureReportClient";
 import ItemEditClientSerializedUnits from "@/components/ItemEditClientSerializedUnits";
 import ItemEditClientChainHoistUnits from "@/components/ItemEditClientChainHoistUnits";
 import ItemEditClientProjectorUnits from "@/components/ItemEditClientProjectorUnits";
@@ -61,11 +62,9 @@ export default function ItemEditRouterClient({
   }
   if (resolvedRoute?.key !== routeKey) return <InventoryRouteLoading />;
   const type = resolvedRoute.type;
-  if (resolvedRoute.quantityOnly) return <div className="rounded-2xl border border-gray-200 bg-white p-5">
-    <h1 className="text-sm font-semibold text-gray-900">Quantity-only item</h1>
-    <p className="mt-2 text-sm text-gray-600">This item is not serialized and has no report page.</p>
-    <Link className="mt-4 inline-block rounded-xl bg-black px-4 py-2 text-sm text-white" href={`/inventory/${category}/${subcategory}`}>Back to Inventory</Link>
-  </div>;
+  if (resolvedRoute.quantityOnly) return category === "lighting" && subcategory === "lighting-fixtures"
+    ? <QuantityFixtureReportClient category={category} subcategory={subcategory} itemId={itemId} />
+    : <div className="rounded-xl border border-gray-200 bg-white p-4 text-sm">Quantity-only item. <Link href={`/inventory/${category}/${subcategory}`} className="underline">Back to Inventory</Link></div>;
 
   if (type === "chain_hoist_units") {
     return (

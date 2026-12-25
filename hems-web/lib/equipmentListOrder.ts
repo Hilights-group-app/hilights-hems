@@ -42,13 +42,17 @@ const aliases: Record<string, string> = {
   "led-strips": "led-strip",
 };
 
+export function equipmentSubcategoryKey(value: unknown) {
+  const key=normalize(value);return aliases[key]||key;
+}
+
 function lightingSubcategoryRank(item: EquipmentListItem | undefined) {
   if (!item) return null;
   const custom = item.metadata?.custom_item === true || item.metadata?.custom_item === "true";
   const category = custom && item.draft_category ? item.draft_category : item.metadata?.category;
   if (!normalize(category).includes("lighting")) return null;
-  const key = normalize(item.metadata?.subcategory);
-  const rank = (LIGHTING_LIST_SUBCATEGORY_ORDER as readonly string[]).indexOf(aliases[key] || key);
+  const key = equipmentSubcategoryKey(item.metadata?.subcategory);
+  const rank = (LIGHTING_LIST_SUBCATEGORY_ORDER as readonly string[]).indexOf(key);
   // Unclassified/custom Lighting equipment stays after the seven known buckets.
   return rank < 0 ? LIGHTING_LIST_SUBCATEGORY_ORDER.length : rank;
 }

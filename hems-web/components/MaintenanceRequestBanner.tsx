@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { getUserDepartment, getUserRole } from "@/lib/authStore";
+import { maintenanceTestPayload } from "@/lib/maintenanceReceipt";
 
 type MaintenanceRequest = {
   id: string;
@@ -111,9 +112,9 @@ export default function MaintenanceRequestBanner() {
 
     const { data: result, error: updateError } = await supabase.rpc(
       repairWorkflow
-        ? "test_maintenance_list_item"
+        ? "hems_test_received_maintenance"
         : "mark_maintenance_request_reported",
-      { p_request_id: request.id },
+      repairWorkflow?maintenanceTestPayload(request):{ p_request_id: request.id },
     );
 
     if (updateError) {

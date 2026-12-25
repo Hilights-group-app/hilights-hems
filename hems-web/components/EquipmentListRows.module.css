@@ -1,0 +1,11 @@
+.header { display: grid; grid-template-columns: minmax(0,1fr) 96px 28px; gap: 6px; align-items: center; padding: 6px 20px; background: #f2f4f7; border-block: 1px solid #e5e7eb; color: #566171; font-size: 11px; font-weight: 600; }
+.header > :last-child { text-align: right; grid-column: 2; }
+.row { display: grid; grid-template-columns: minmax(0,1fr) 96px 28px; align-items: start; column-gap: 6px; row-gap: 3px; }
+.details { min-width: 0; grid-column: 1; grid-row: 1; }
+.quantity { display: flex; min-width: 0; grid-column: 2; grid-row: 1; flex-direction: column; align-items: flex-end; justify-content: center; gap: 4px; font-variant-numeric: tabular-nums; }
+.tools { display: flex; grid-column: 1 / -1; grid-row: 2; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+.tools:empty { display: none; }
+@media(max-width:639px){.header{padding:5px 12px;font-size:10px;}.header,.row{grid-template-columns:minmax(0,1fr) 80px 28px;column-gap:6px;}}
+
+/* Keep the common remove action beside Qty rather than adding a second line. */
+.tools:has(> button[aria-label^="Remove"]:only-child) { grid-column: 3; grid-row: 1; align-self: start; }

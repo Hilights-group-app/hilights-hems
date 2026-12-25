@@ -15,11 +15,11 @@ test('legacy items remain serialized by default and field updates hit only the c
  assert.equal(itemTable(item),'matrix_models');assert.deepEqual(itemFieldPatch(item,{fixture_type:'Pars',photo_url:'p',description:'d',name:'n'}),{block_name:'Pars',photo_data:'p',description:'d',name:'n'});
  assert.deepEqual(itemFieldPatch({},{photo_url:'p'}),{photo_url:'p'});
 });
-for(const page of ['Lighting','Serialized'])test(`${page} has both switches, correct picker and no non-serialized report link`,()=>{
+for(const page of ['Lighting','Serialized'])test(`${page} has both switches and keeps quantity-only list selection`,()=>{
  const source=read(`components/SubcategoryClient${page}.tsx`);
  assert.match(source,/<SerializedSwitch checked=\{serialized\}/);assert.match(source,/<ItemSerializationSwitch/);assert.match(source,/readQuantityItems\(supabase, sid\)/);
  assert.match(source,/hems_create_switchable_item/);assert.match(source,/p_serialized: serialized/);assert.match(source,/EquipmentListMatrixQuantityAction target=\{quantityListTarget\(it\)\}/);
- assert.match(source,/!isQuantityItem\(it\) \? <Link/);assert.match(source,/table=\{itemTable\(selected/);assert.match(source,/addBusy.current = true/);
+ if(page==="Lighting")assert.match(source,/href=\{detailsHref\}/);else assert.match(source,/!isQuantityItem\(it\) \? <Link/);assert.match(source,/table=\{itemTable\(selected/);assert.match(source,/addBusy.current = true/);
  assert.match(source,/isQuantityItem\(it\) \? reservations.index.quantity\("matrix_model"/);
 });
 test('conversion is explicit, admin-only, atomic and does not rewrite dispatch/receipt/reservation functions',()=>{
@@ -34,7 +34,7 @@ test('conversion is explicit, admin-only, atomic and does not rewrite dispatch/r
 test('warning requires confirmation; offline conversion is blocked; stale report URL cannot reopen a deleted report',()=>{
  const ui=read('components/ItemSerializationSwitch.tsx'),router=read('components/ItemEditRouterClient.tsx');
  assert.match(ui,/ALL its serial numbers and report data/);assert.match(ui,/permanently deleted/);assert.match(ui,/if \(!window.confirm\(question\)\) return/);assert.match(ui,/if \(isOffline\(\)\)/);
- assert.match(router,/if \(resolvedRoute.quantityOnly\) return/);assert.match(router,/has no report page/);
+ assert.match(router,/if \(resolvedRoute.quantityOnly\) return/);assert.match(router,/QuantityFixtureReportClient/);
  assert.match(router,/type === "fixture_units" \|\| type === "lighting" \|\| type === "lens_units"/);
 });
 test('stock PDF combines serialized and quantity-only equipment exactly once, with real reservations',()=>{

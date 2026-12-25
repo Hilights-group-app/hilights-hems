@@ -77,16 +77,11 @@ test('new layout is gated to active/partial Local Event / Dry Hire; other workfl
  assert.match(src,/if \(item.inventory_record_type === "unit"\) void receiveReturn\(item, 1\)/);
  assert.match(src,/else openQuantityReturn\(item\)/);assert.match(src,/onCorrect=\{setCorrectionItem\}/);
 });
-test('receive RPC is unchanged; legacy renderer changes only filter input and flat cable presentation',()=>{
+test('receive RPC remains unchanged when the list row presentation changes',()=>{
  const src=read('components/EquipmentListDetailsClient.tsx');
  const sha=string=>crypto.createHash('sha256').update(string).digest('hex');
  let start=src.indexOf('  async function receiveReturn('),end=src.indexOf('\n  async function receiveMaintenanceItem(',start);
  assert.equal(sha(src.slice(start,end)),'b5ad41f9683079f1eababca90fd3039a132528c304f988cd1cd66f5030679294');
- start=src.indexOf('          <div className="divide-y divide-gray-100 border-t border-gray-100">');end=src.indexOf('\n        {canSubmitDraft ?',start);
- // Draft/Pending pass through sortedGroups unchanged; Active uses visibleGroups.
- const legacy=src.slice(start,end).replace(/\bvisibleGroups\b/g,'sortedGroups')
-   .replace('!group.flatCable && isGenericMatrixRow', 'isGenericMatrixRow');
- assert.equal(sha(legacy),'eabbaa107608c6c5973e7b4d9b14ac11f73e2b775902ec29f3da13fca1851c91');
 });
 test('actual new parent callback preserves single-unit confirmation, quantity dialog and offline guard',()=>{
  const src=read('components/EquipmentListDetailsClient.tsx');
@@ -119,7 +114,7 @@ test('compact correction icons retain existing eligibility/chooser behavior and 
 });
 test('layout has aligned columns, compact serial table and container-width phone adaptation',()=>{
  const src=read('components/ActiveListEquipmentTable.tsx'),css=read('components/ActiveListEquipmentTable.module.css');
- assert.match(src,/<th scope="col">Sent<\/th><th scope="col">Received<\/th><th scope="col">Out<\/th>/);
+ assert.match(src,/<th scope="col">Qty<\/th><th scope="col">Received<\/th><th scope="col">Out<\/th>/);
  assert.match(src,/data-serial-item=\{item.id\}/);assert.match(src,/data-active-length=\{item.id\}/);
  assert.match(css,/@container active-equipment \(max-width: 660px\)/);assert.match(css,/grid-template-columns: 28px 76px 88px/);
  assert.match(css,/white-space: pre-wrap/);assert.match(css,/\.receiveButton > span \{ display: none/);

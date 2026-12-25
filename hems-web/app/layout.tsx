@@ -9,6 +9,7 @@ import MobileDraftDock from "@/components/MobileDraftDock";
 import AppShellClient from "@/components/AppShellClient";
 import BranchWorkspace from "@/components/BranchWorkspace";
 import HemsAssistant from "@/components/HemsAssistant";
+import MaintenanceTestingReminder from "@/components/MaintenanceTestingReminder";
 
 export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover" };
 
@@ -65,6 +66,7 @@ export default function RootLayout({
         <AppShellClient>{children}</AppShellClient>
         <MobileDraftDock />
         <HemsAssistant />
+        <MaintenanceTestingReminder />
         </BranchWorkspace>
         </ActionNotificationsProvider>
         </div>

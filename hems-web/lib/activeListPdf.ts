@@ -71,14 +71,14 @@ export function activePdfCounts(list: List, items: readonly EquipmentListItem[],
   return {sent:format(sent),received:allCustom?"-":format(received),out:allCustom?"-":format(out)};
 }
 
-/** Retain the existing photos/names/details; expand only active PDF quantities. */
+/** Keep the printable Items / Qty layout, using the selected live quantity. */
 export function activePdfTable(list: List, body: EquipmentPdfCell[][], receipts: readonly PdfMaintenanceReceipt[] = [],filter: ActiveListFilter = "all") {
   if (!showActivePdfColumns(list)) return null;
-  const keys: ("sent"|"received"|"out"|"missing")[]=filter === "all" ? ["sent","received","out"] : [filter];
+  const keys: ("sent"|"received"|"out"|"missing")[]=filter === "all" ? ["sent"] : [filter];
   const tones=keys.map(key=>ACTIVE_PDF_QUANTITY_COLORS[key]),span=5+keys.length;
   const quantityCell = (content:string,styles:Record<string,unknown>,textColor:PdfRgb) => ({content,styles:{
     ...styles,halign:"right" as const,valign:"middle" as const,fontStyle:"bold" as const,fontSize:7.2,
-    cellPadding:{top:2.8,right:2,bottom:2.8,left:1.2},
+    cellPadding:{top:1.4,right:2,bottom:1.4,left:1.2},
     textColor,
   }});
   const rows = body.map(row=>{
@@ -92,19 +92,17 @@ export function activePdfTable(list: List, body: EquipmentPdfCell[][], receipts:
       const styles=row[1]?.styles||{};
       return [{...cell,colSpan:5},...keys.map(key=>headingOnly?"":values[key]).map((value,index)=>quantityCell(value,styles,tones[index]))];
     }
-    if (first?.colSpan === 5) return [{...first,colSpan:span}];
-    // Serial/rack details remain full-width, so the additional quantity columns
-    // cannot narrow or clip them. Existing serial visibility is preserved.
-    return [{...first,content:row.map(cell=>cell.content||"").filter(Boolean).join("    |    "),colSpan:span}];
+    // Keep descriptions in Items and preserve the existing three serial/rack
+    // detail cells. Neither becomes a second equipment quantity.
+    return row.map(cell=>({...cell}));
   });
-  const columnStyles: Record<number,{cellWidth:number;halign?:"right"}> = filter === "all" ? {
-    0:{cellWidth:36},1:{cellWidth:3},2:{cellWidth:36},3:{cellWidth:3},4:{cellWidth:38},
-    5:{cellWidth:22,halign:"right"},6:{cellWidth:22,halign:"right"},7:{cellWidth:22,halign:"right"},
-  } : {0:{cellWidth:50},1:{cellWidth:3},2:{cellWidth:50},3:{cellWidth:3},4:{cellWidth:50},5:{cellWidth:26,halign:"right"}};
+  const columnStyles: Record<number,{cellWidth:number;halign?:"right"}> = {
+    0:{cellWidth:50},1:{cellWidth:3},2:{cellWidth:50},3:{cellWidth:3},4:{cellWidth:50},5:{cellWidth:26,halign:"right"},
+  };
   return {
     body:rows,
-    head:[[{content:"Equipment",colSpan:5},...keys.map((key,index)=>({content:key === "sent" ? "Sent" : ACTIVE_LIST_FILTER_LABELS[key],styles:{halign:"right" as const,textColor:tones[index]}}))]],
-    // A4 usable width 182mm: equipment 116mm, three quantities 22mm each.
+    head:[[{content:"Items",colSpan:5},...keys.map((_key,index)=>({content:"Qty",styles:{halign:"right" as const,textColor:tones[index]}}))]],
+    // A4 usable width 182mm: Items 156mm, Qty 26mm.
     columnStyles,
   };
 }

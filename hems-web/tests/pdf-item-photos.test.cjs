@@ -135,14 +135,14 @@ test('actual PDF builder places all 15 recovered group photos, with existing JPE
   PDF_PHOTO_COLUMNS:{matrix_models:'id,photo_data'},window:{setTimeout:()=>1,clearTimeout(){}},AbortController,
   supabase:{from(table){queries.push(table);let ids=[];return{select(){return this;},in(_field,next){ids=next;return this;},abortSignal(){return Promise.resolve({data:ids.map(id=>records[id]).filter(Boolean),error:null});}};}},
   displayedStatusLabel:()=> 'Draft',pdfHeading:()=> 'Scaffolding',equipmentListSummary:()=> 'DWTC',scheduleRows:()=>[],
-  categoryLabel:()=> 'Rigging',metadataText:(item,key)=>typeof item.metadata?.[key]==='string'?item.metadata[key]:'',
+  listSection:()=>({key:'rigging:other',label:'Rigging'}),sectionCatalog:undefined,categoryLabel:()=> 'Rigging',metadataText:(item,key)=>typeof item.metadata?.[key]==='string'?item.metadata[key]:'',
   equipmentDisplayParts:(_item,name)=>({brand:'',model:name,primaryName:name,cabinetDetail:''}),rackRowsByModel:{},hiddenUnitGroupKeys:new Set(),
-  draftDescriptions:{},draftDescriptionKey:item=>item.id,pdfUnitLabel:()=>'',formatUnitQuantity:q=>`${q} Units`,formatSquareMetres:q=>`${q} SQM`,pdfFileName:()=> 'fixture.pdf'};
+  draftDescriptions:{},draftDescriptionKey:item=>item.id,pdfUnitLabel:()=>'',formatUnitQuantity:q=>String(q),formatSquareMetres:q=>`${q} SQM`,pdfFileName:()=> 'fixture.pdf'};
  const build=new Function(...Object.keys(deps),`${code};return createListPdf;`)(...Object.values(deps));
  assert.equal((await build()).fileName,'fixture.pdf');assert.equal(drawn.length,15);
  assert.deepEqual(queries,['matrix_models']);assert.deepEqual(states.at(-1),[]);
  const rows=tableBody.filter(cells=>cells[0]?.rowKind==='item');assert.equal(rows.length,15);assert.ok(rows.every(cells=>cells[0].photoKey));
- assert.deepEqual(rows.map(cells=>cells[1].content),Array.from({length:15},(_,i)=>`${i+1} Units`),'quantities remain unchanged');
+ assert.deepEqual(rows.map(cells=>cells[1].content),Array.from({length:15},(_,i)=>String(i+1)),'quantities remain unchanged');
  assert.ok(drawn.every(call=>call[1]==='JPEG'&&call[4]<=7.8+.00001&&call[5]<=7.8+.00001),'same image box, no text/qty overlap');
 });
 

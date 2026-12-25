@@ -6,17 +6,20 @@ import type { AuthChangeEvent, Session } from "@supabase/supabase-js";
 import { createBrowserId } from "@/lib/browserId";
 import { EQUIPMENT_LISTS_EVENT } from "@/lib/equipmentLists";
 import { createRefreshQueue, EQUIPMENT_LIST_FEED_EVENT, MAINTENANCE_ALERTS_EVENT, NOTIFICATION_FEED_EVENT } from "@/lib/workspaceRefresh";
+import { workspaceBranch } from "@/lib/branchScope";
 
 export type ActionNotification = {
   id: string; kind: "approval" | "testing"; title: string; message: string; href: string; created_at: string;
 };
-const InboxContext = createContext<{ tasks: ActionNotification[]; revision: number }>({tasks:[],revision:0});
+export type ActionInboxScope={owner:string;branch:string;checkedAt:number};
+const InboxContext = createContext<{ tasks: ActionNotification[]; revision: number; scope:ActionInboxScope }>({tasks:[],revision:0,scope:{owner:"",branch:"",checkedAt:0}});
 export const useActionNotifications = () => useContext(InboxContext);
 
 export default function ActionNotificationsProvider({children}:{children:ReactNode}) {
   const supabase = useMemo(() => createClient(), []);
   const [tasks,setTasks] = useState<ActionNotification[]>([]);
   const [revision,setRevision] = useState(0);
+  const [scope,setScope] = useState<ActionInboxScope>({owner:"",branch:"",checkedAt:0});
   useEffect(() => {
     let disposed=false,owner:string|null=null,version=0,lastRefresh=0;
     let fingerprint:string|null=null;
@@ -24,12 +27,13 @@ export default function ActionNotificationsProvider({children}:{children:ReactNo
     let channel:ReturnType<typeof supabase.channel>|null=null;
     async function refresh() {
       if (!owner || disposed) return;
-      const user=owner,read=version;
+      const user=owner,read=version,branch=workspaceBranch();
       try {
         const {data,error}=await supabase.rpc("hems_action_notifications");
-        if(disposed || read!==version || user!==owner)return;
-        if(error){console.error("action notifications load error",error);return;}
+        if(disposed || read!==version || user!==owner || branch!==workspaceBranch())return;
+        if(error){setScope({owner:user,branch,checkedAt:0});console.error("action notifications load error",error);return;}
         lastRefresh=Date.now();
+        setScope({owner:user,branch,checkedAt:lastRefresh});
         const next:ActionNotification[]=Array.isArray(data)?data:[];
         const nextFingerprint=JSON.stringify(next);
         if(nextFingerprint===fingerprint)return;
@@ -39,7 +43,7 @@ export default function ActionNotificationsProvider({children}:{children:ReactNo
         // A changed task inbox is not a reason to reload activity/certificates.
         window.dispatchEvent(new Event("hems:notification-inbox-change"));
       } catch(error) {
-        if(!disposed && read===version && user===owner)console.error("action notifications load error",error);
+        if(!disposed && read===version && user===owner && branch===workspaceBranch()){setScope({owner:user,branch,checkedAt:0});console.error("action notifications load error",error);}
       }
     }
     function schedule() { queue?.schedule(); }
@@ -53,6 +57,7 @@ export default function ActionNotificationsProvider({children}:{children:ReactNo
       owner=next;++version;lastRefresh=0;fingerprint=null;
       queue?.dispose();queue=null;
       setTasks([]);setRevision(value=>value+1);
+      setScope({owner:next||"",branch:workspaceBranch(),checkedAt:0});
       if(channel)void supabase.removeChannel(channel);channel=null;
       if(!owner)return;
       queue=createRefreshQueue(refresh);
@@ -101,5 +106,5 @@ export default function ActionNotificationsProvider({children}:{children:ReactNo
       window.removeEventListener("focus",wake);document.removeEventListener("visibilitychange",wake);
       window.removeEventListener(EQUIPMENT_LISTS_EVENT,schedule);window.removeEventListener("hems:maintenance-requests-change",schedule);};
   },[supabase]);
-  return <InboxContext.Provider value={{tasks,revision}}>{children}</InboxContext.Provider>;
+  return <InboxContext.Provider value={{tasks,revision,scope}}>{children}</InboxContext.Provider>;
 }

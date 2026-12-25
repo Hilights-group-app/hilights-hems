@@ -140,6 +140,7 @@ function environment(options = {}) {
     '@/lib/supabase/client': { createClient: () => client, readBrowserSession: () => Promise.resolve(userResult()) },
     '@/lib/browserId': { createBrowserId: () => 'test-tab' },
     '@/lib/workspaceRefresh': refresh,
+    '@/lib/branchScope': { workspaceBranch: () => 'dubai' },
     '@/lib/equipmentLists': lists,
     '@/lib/equipmentListOrder': load('lib/equipmentListOrder.ts'),
     '@/lib/importantActivity': { IMPORTANT_ACTIVITY_FILTER: 'important', isImportantActivity: () => true },
@@ -264,6 +265,18 @@ test('unchanged task results do not re-emit inbox changes', async () => {
   assert.equal(h.count('rpc:hems_action_notifications'), 2);
   assert.equal(h.state[1], revision); assert.equal(signals, 1);
   h.cleanup();
+});
+
+test('fresh task scope updates after an unchanged inbox read without triggering a page refresh',async()=>{
+ const h=environment({fixtures:{'rpc:hems_action_notifications':{data:[task],error:null}}});h.mount('components/ActionNotificationsProvider.tsx');await h.clock.advance(1000);
+ const first=h.state[2].checkedAt,revision=h.state[1];h.signal('hems:maintenance-requests-change');await h.clock.advance(2000);
+ assert.ok(h.state[2].checkedAt>first);assert.equal(h.state[2].owner,'alice');assert.equal(h.state[2].branch,'dubai');assert.equal(h.state[1],revision);h.cleanup();
+});
+
+test('a failed task read invalidates reminder freshness while retaining the existing notification feed',async()=>{
+ let n=0;const h=environment({fixtures:{'rpc:hems_action_notifications':()=>++n===1?{data:[task],error:null}:{data:null,error:{message:'Offline'}}}});
+ h.mount('components/ActionNotificationsProvider.tsx');await h.clock.advance(1000);assert.ok(h.state[2].checkedAt>0);
+ h.signal('hems:maintenance-requests-change');await h.clock.advance(2000);assert.equal(h.state[2].checkedAt,0);assert.equal(h.state[0][0].id,task.id);h.cleanup();
 });
 
 test('sign-out discards an in-flight task result and its queued follow-up', async () => {
