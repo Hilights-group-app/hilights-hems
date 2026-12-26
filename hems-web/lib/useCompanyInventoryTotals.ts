@@ -32,6 +32,11 @@ export async function refreshCompanyInventoryTotals(){
  })().finally(()=>{running=null;if(listeners.size&&(snapshot.owner!==(getUserId()||"")||snapshot.branch!==workspaceBranch()||version!==generation))void refreshCompanyInventoryTotals();});
  return running;
 }
+/** A read already in flight may predate the write; wait for it before reading again. */
+export async function refreshCompanyInventoryTotalsAfterWrite(){
+ if(running)await running;
+ await refreshCompanyInventoryTotals();
+}
 function subscribe(listener:()=>void){
  listeners.add(listener);
  let timer:ReturnType<typeof setInterval>|undefined;

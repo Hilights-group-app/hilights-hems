@@ -181,7 +181,7 @@ function insertHandler(page, from, to, extra = {}) {
     parsePcsPerBox: packing.parsePcsPerBox, normalizeText: v => String(v).trim(), clampQty: n => Math.max(0, Math.floor(Number(n) || 0)),
     splitBrandModel: () => ({ brand: 'Brand' }), sortItemsByBrand: a => a, sortCableRows: a => a,
     statsFromItem: item => ({ total: item.total_qty, maintenance: 0, inUse: 0, inKsa: 0, available: item.total_qty }),
-    writeItemsCache() {}, logActivity: async () => {}, getReportHref: () => '/report', loadModels: async () => {}, setTimeout() {},
+    writeItemsCache() {}, logActivity: async () => {}, getReportHref: () => '/report', loadModels: async () => {}, setTimeout() {}, refreshCompanyInventoryTotalsAfterWrite: async () => {},
     closeAddCabinetPopup: () => { states.closed = true; }, alert: value => alerts.push(value), prompt: () => '',
     supabase: { from(table) { return { insert(payload) { writes.push({ table, payload }); return this; }, select() { return this; }, single: async () => ({ data: { id: 'new-row', ...writes.at(-1).payload }, error: null }) }; } }, ...extra,
   };

@@ -18,3 +18,11 @@ test('invalid totals do not become fake zero peer quantities or keep obsolete gl
  const check=e.api.refreshCompanyInventoryTotals();e.reply([{...row,total:999}]);await check;
  assert.equal(e.api.useCompanyInventoryTotals('item','fixture'),undefined);e.stop();
 });
+test('a post-write refresh waits for an older in-flight read, then reads the new cable quantity',async()=>{
+ const e=environment();e.branch('ksa');e.api.useCompanyInventoryTotals('matrix_model','cable');
+ const zero={record_type:'matrix_model',record_id:'cable',local_total:0,peer_total:0,total:0};
+ const done=e.api.refreshCompanyInventoryTotalsAfterWrite();assert.equal(e.calls,1);
+ e.reply([zero]);await flush();assert.equal(e.calls,2);
+ e.reply([{...zero,local_total:10,total:10}]);await done;
+ assert.equal(e.api.useCompanyInventoryTotals('matrix_model','cable').local_total,10);e.stop();
+});

@@ -14,6 +14,7 @@ import InventoryRouteLoading from "@/components/InventoryRouteLoading";
 import { useAppLayout } from "@/lib/useAppLayout";
 
 import InventoryQuantitySummary, { KsaQuantityStat } from "@/components/InventoryQuantitySummary";
+import { refreshCompanyInventoryTotalsAfterWrite } from "@/lib/useCompanyInventoryTotals";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -1581,10 +1582,13 @@ export default function SubcategoryClientMatrix({
       setSearchPanelOpen(false);
       setPhotoMenuOpen(false);
       setMobileAddOpen(false);
-      setSaveMsg("Item added");
+      const addedMessage = newItem.item_type === "cable"
+        ? "Cable added. Add a length and quantity."
+        : "Item added";
+      setSaveMsg(addedMessage);
 
       setTimeout(() => {
-        setSaveMsg((prev) => (prev === "Item added" ? "" : prev));
+        setSaveMsg((prev) => (prev === addedMessage ? "" : prev));
       }, 1500);
     } catch (e: any) {
       setAddItemError(e?.message || "Add failed. Check the list before trying again.");
@@ -1611,6 +1615,10 @@ export default function SubcategoryClientMatrix({
     const totalValue = prompt("Local Total Qty");
     if (totalValue === null) return;
     const total = clampQty(totalValue);
+    if (!isRack && total < 1) {
+      alert("Enter a quantity greater than zero for this cable length.");
+      return;
+    }
 
     const packingValue = prompt("Pcs per box (optional; leave blank if unknown)", String(parentItem?.pcs_per_box ?? ""));
     if (packingValue === null) return;
@@ -1637,6 +1645,9 @@ export default function SubcategoryClientMatrix({
       return;
     }
 
+    // Publish the length after a post-write total read, so a stale zero parent
+    // total cannot hide the newly populated cable card.
+    await refreshCompanyInventoryTotalsAfterWrite();
     setCableRowsByItem((prev) => ({
       ...prev,
       [itemId]: sortCableRows([...(prev[itemId] || []), data as CableRow]),
@@ -2516,6 +2527,7 @@ export default function SubcategoryClientMatrix({
 
       return (
         <InventoryStockCard recordType={"matrix_model"} recordId={it.id}
+          showEmpty={editable && cableRows.length === 0}
           key={it.id}
           data-matrix-select={editable ? "true" : undefined}
           onClick={() => {
@@ -2588,6 +2600,18 @@ export default function SubcategoryClientMatrix({
               {cableRows.length === 0 ? (
                 <div className="px-2 hems-desktop:px-6 py-3 text-[10px] hems-desktop:text-[12px] text-gray-400">
                   No cable lengths yet.
+                  {editable ? (
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void addCableLength(it.id);
+                      }}
+                      className="ml-2 rounded-lg border border-gray-300 px-2 py-1 text-gray-700 hover:bg-gray-50"
+                    >
+                      + Add length &amp; quantity
+                    </button>
+                  ) : null}
                 </div>
               ) : (
                 cableRows.map((row) => {
