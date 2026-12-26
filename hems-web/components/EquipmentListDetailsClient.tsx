@@ -74,6 +74,7 @@ import EquipmentDraftShareButton from "@/components/EquipmentDraftShareButton";
 import CustomDraftItemInline from "@/components/CustomDraftItemInline";
 import ActiveListQuantity from "@/components/ActiveListQuantity";
 import ActiveListEquipmentTable from "@/components/ActiveListEquipmentTable";
+import ShipmentFixtureReceipt from "@/components/ShipmentFixtureReceipt";
 import ReceivedCorrectionAction from "@/components/ReceivedCorrectionAction";
 import ReceivedCorrectionDialog from "@/components/ReceivedCorrectionDialog";
 import MaintenanceReceiptDialog from "@/components/MaintenanceReceiptDialog";
@@ -82,7 +83,7 @@ import MissingEquipmentDialog from "@/components/MissingEquipmentDialog";
 import LocalEventHeaderEdit from "@/components/LocalEventHeaderEdit";
 import DryHireHeaderEdit from "@/components/DryHireHeaderEdit";
 import { canMarkMissing, missingCount, missingOutside } from "@/lib/missingEquipment";
-import { buildSerialReceiptPayload, canBatchReceiveSerials } from "@/lib/serialBatchReceive";
+import { buildSerialReceiptPayload, canBatchReceiveSerials, isBranchSerialReceipt, isLightingFixtureSerial, isOutstandingSerial, serialReceiptRpc } from "@/lib/serialBatchReceive";
 import CompactListHeading from "@/components/CompactListHeading";
 import headerStyles from "./EquipmentListHeader.module.css";
 import { showActiveReturnQuantities } from "@/lib/listReturnQuantities";
@@ -1559,7 +1560,10 @@ export default function EquipmentListDetailsClient({
       throw new Error("Your access or list status changed. Refresh before receiving.");
     if(isOffline())throw new Error("The app is offline. Connect before receiving serial units.");
     const payload=buildSerialReceiptPayload(list.id,selected);
-    if(!window.confirm(`Receive ${payload.length} selected serial unit${payload.length===1?"":"s"} of ${selected[0].display_name}? Confirm they are physically back in the warehouse. Inventory will update immediately.`))return false;
+    const shipment=isBranchSerialReceipt(list);
+    const receiptMessage=shipment ? `Receive ${payload.length} selected shipment fixture${payload.length===1?"":"s"} into ${list.branch_id==="ksa"?"KSA":"UAE"}? Confirm they have physically arrived. Inventory will update immediately.`
+      : `Receive ${payload.length} selected serial unit${payload.length===1?"":"s"} of ${selected[0].display_name}? Confirm they are physically back in the warehouse. Inventory will update immediately.`;
+    if(!window.confirm(receiptMessage))return false;
     // Recheck after the confirmation; no background/automatic retries are made.
     if(getUserId()!==owner||isOffline())throw new Error("Connection or user changed. Reopen the list before receiving.");
     bulkReceiveBusy.current=true;setBulkReceiving(true);setError("");setMessage("");
@@ -1569,14 +1573,14 @@ export default function EquipmentListDetailsClient({
     const sameView=()=>bulkReceiptScope.current===scope&&dispatchContext.current.listId===listId&&getUserId()===owner;
     const samePage=()=>bulkReceiveRequest.current===controller&&sameView();
     try{
-      const result=await supabase.rpc("hems_receive_serial_batch",{p_list_id:list.id,p_lines:payload}).abortSignal(controller.signal);
+      const result=await supabase.rpc(serialReceiptRpc(list),{p_list_id:list.id,p_lines:payload}).abortSignal(controller.signal);
       if(result.error)throw result.error;
       if(!samePage())return false;
       if(Number(result.data?.received)!==payload.length)throw new Error("The receipt result could not be confirmed. Refresh the list before retrying.");
       // The database confirmed the entire batch. Update the visible counters now;
       // reconciling current stock is background work, not another mutation.
       const receivedIds=new Set(payload.map(line=>line.id));
-      setItems(current=>current.map(item=>receivedIds.has(item.id)?{...item,returned_ok_quantity:1}:item));
+      setItems(current=>current.map(item=>receivedIds.has(item.id)?{...item,returned_ok_quantity:1,...(shipment?{transfer_received_quantity:1}:{})}:item));
       const nextStatus=String(result.data?.list_status||"");
       if(["active","partially_returned","closed"].includes(nextStatus))setList(current=>current&&current.id===listId?{...current,status:nextStatus as EquipmentListStatus}:current);
       setMessage(`${payload.length} serial unit${payload.length===1?"":"s"} received. Inventory is updated.`);
@@ -1589,7 +1593,7 @@ export default function EquipmentListDetailsClient({
       if(!samePage())return false;
       const problem=failure as {code?:string;message?:string};
       const uncertain=!problem.code||!/^[A-Z0-9]{5}$/.test(String(problem.code));
-      const message=["PGRST202","42883"].includes(problem.code||"")?"Bulk Receive setup is unavailable. Check receive-serial-batch.sql in Supabase, then refresh the list.":uncertain?"The result could not be confirmed. Refresh the list before retrying; the batch may already be saved.":problem.message||"The batch could not be received. Refresh before retrying.";
+      const message=["PGRST202","42883"].includes(problem.code||"")?`Bulk Receive setup is unavailable. Check ${shipment?"branch-transfer-serial-batch.sql":"receive-serial-batch.sql"} in Supabase, then refresh the list.`:uncertain?"The result could not be confirmed. Refresh the list before retrying; the batch may already be saved.":problem.message||"The batch could not be received. Refresh before retrying.";
       setError(message);throw new Error(message);
     }finally{
       clearTimeout(timer);
@@ -3480,6 +3484,9 @@ export default function EquipmentListDetailsClient({
                 firstItem.inventory_record_type === "item";
               const isSerializedGroup =
                 firstItem.inventory_record_type === "unit";
+              const canReceiveFixtureGroup = isSerializedGroup && isBranchSerialReceipt(list)
+                && canBatchReceiveSerials(list,isManager&&canReceiveReturns)
+                && group.items.some(item => isLightingFixtureSerial(item) && isOutstandingSerial(item));
               const showUnitDetails =
                 !hiddenUnitGroupKeys.has(group.key);
               const isRackModel =
@@ -3593,7 +3600,7 @@ export default function EquipmentListDetailsClient({
                     )}
 
                     <div className="min-w-0 flex-1">
-                      <div className={listRowsStyles.row}>
+                      <div className={canReceiveFixtureGroup ? `${listRowsStyles.row} ${listRowsStyles.shipmentRow}` : listRowsStyles.row}>
                         <div className={listRowsStyles.details}>
                           {isDraft && canEditDraft && firstItem.metadata?.custom_item === true ? (
                             <CustomDraftItemInline key={firstItem.id} name={firstItem.display_name}
@@ -3761,6 +3768,12 @@ export default function EquipmentListDetailsClient({
                           </div>
                           ) : null}
 
+                        {canReceiveFixtureGroup ? <div className={listRowsStyles.shipmentReceipt}>
+                          <ShipmentFixtureReceipt key={`shipment:${list.id}:${currentUserId}:${group.key}`}
+                            list={list} items={group.items} title={group.displayName} canReceive={isManager&&canReceiveReturns}
+                            busy={Boolean(returningItemId || correctionItem || returnDialog || missingItems || bulkReceiving)}
+                            onConfirm={receiveSerialBatch} onRefresh={()=>void refreshSerialReceiptSelection()} />
+                        </div> : null}
                         <div className={listRowsStyles.tools}>
                           {canChangeItems && !isMatrixChildCollection && (isMatrixRow || isGenericMatrixModel || isCustomItem) ? (
                             <button type="button" onClick={() => void removeItem(firstItem.id)}

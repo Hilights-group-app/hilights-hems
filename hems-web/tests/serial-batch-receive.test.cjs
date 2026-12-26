@@ -126,10 +126,73 @@ test('SQL validates all serials and stock before the first receipt, locks determ
  assert.match(sql,/order by i.id for update/);assert.match(sql,/order by u.id for update of u/);assert.match(sql,/pg_advisory_xact_lock\(742193,1\)/);assert.doesNotMatch(sql,/exception when|savepoint|commit;[\s\S]+end; \$\$/i);
  assert.match(sql,/revoke all on function public.hems_receive_serial_batch\(uuid,jsonb\) from public,anon/);
 });
-test('UI wiring keeps PDF visibility and single-receive controls independent, and routes only Local Event serials to Select all',()=>{
+test('UI wiring keeps PDF visibility, existing Local Event batch and single-receive controls independent',()=>{
  const table=read('components/ActiveListEquipmentTable.tsx'),dialog=read('components/SerialBatchReceiveDialog.tsx'),parent=read('components/EquipmentListDetailsClient.tsx');
  assert.match(table,/activeGroupKind\(receivingGroup\)==="serial"&&canBatchReceiveSerials\(list,manager&&canReceive\)/);assert.match(table,/onConfirm=\{props.onReceiveSerials\}/);assert.match(table,/checked=\{!props.hiddenSerialPdfKeys.has\(group.key\)\}/);
  assert.match(parent,/onReceiveSerials=\{receiveSerialBatch\}/);assert.match(parent,/missingItems \|\| bulkReceiving/);assert.match(parent,/if \(item.inventory_record_type === "unit"\) void receiveReturn\(item, 1\)/);
  assert.doesNotMatch(dialog,/createClient|\.rpc\(|\.from\(|setInterval|location\.reload/);assert.match(dialog,/querySelectorAll<HTMLElement>\('button:not\(\[disabled\]\),input:not\(\[disabled\]\)'\)/);
  const css=read('components/ActiveListEquipmentTable.module.css');assert.match(css,/\.pickerRows \{ min-height: 0; overflow-y: auto/);assert.match(css,/\.batchFooter \{[^}]*flex-shrink: 0/);
+});
+
+test('linked incoming shipments allow branch managers to batch receive; outgoing/manual incoming still cannot',()=>{
+ const incoming=list({list_type:'transfer_in',branch_transfer_id:id(200)});
+ assert.equal(batch.isBranchSerialReceipt(incoming),true);assert.equal(batch.canBatchReceiveSerials(incoming,true),true);assert.equal(batch.serialReceiptRpc(incoming),'hems_receive_branch_serial_batch');
+ assert.equal(batch.canBatchReceiveSerials({...incoming,status:'closed'},true),false);assert.equal(batch.canBatchReceiveSerials(incoming,false),false);
+ assert.equal(batch.canBatchReceiveSerials(list({list_type:'transfer_in'}),true),false);assert.equal(batch.canBatchReceiveSerials(list({list_type:'transfer_out',branch_transfer_id:id(200)}),true),false);
+ assert.equal(batch.isOutstandingSerial(unit(1,{transfer_received_quantity:1})),false);
+});
+test('shipment actual parent makes one branch-transfer RPC and updates only the exact received serials',async()=>{
+ const d=parent({list:{list_type:'transfer_in',branch_transfer_id:id(200),branch_id:'ksa'},result:{data:{received:2,list_status:'partially_returned'},error:null}});
+ assert.equal(await d.receive([unit(1),unit(2)]),true);assert.equal(d.calls.length,1);assert.equal(d.calls[0].name,'hems_receive_branch_serial_batch');
+ assert.match(d.updates.find(u=>u[0]==='confirm')[1],/shipment fixtures into KSA/);assert.deepEqual(d.updates.find(u=>u[0]==='items')[1].map(i=>[i.returned_ok_quantity,i.transfer_received_quantity??0]),[[1,1],[1,1],[0,0]]);
+ assert.equal(d.updates.find(u=>u[0]==='list')[1].status,'partially_returned');
+});
+test('shipment dialog preselects only outstanding units, shows model names, and opening it never receives stock',async()=>{
+ const values=[unit(1),unit(2,{returned_ok_quantity:1}),unit(3,{missing_quantity:1}),unit(4)];
+ const d=modal({props:{list:list({list_type:'transfer_in',branch_transfer_id:id(200)}),items:values,selectAllOnOpen:true,showModelNames:true}});let tree=d.render();
+ assert.equal(allBox(tree).props.checked,true);assert.equal(d.calls.confirm.length,0);assert.equal(receiveButton(tree).props.disabled,false);
+ const boxes=nodes(tree,n=>n.type==='input'&&String(n.props['aria-label']||'').startsWith('Receive ID'));
+ assert.deepEqual(boxes.map(n=>[n.props.checked,n.props.disabled]),[[true,false],[false,true],[false,true],[true,false]]);
+ boxes[0].props.onChange();tree=d.render();receiveButton(tree).props.onClick();await settle();assert.deepEqual(d.calls.confirm[0].map(i=>i.id),[id(4)]);
+});
+test('an incoming unit added while the dialog is open is not silently added to the confirmed selection',()=>{
+ const d=modal({props:{list:list({list_type:'transfer_in',branch_transfer_id:id(200)}),items:[unit(1)],selectAllOnOpen:true}});assert.equal(allBox(d.render()).props.checked,true);
+ const tree=d.render({items:[unit(1),unit(2)]});assert.equal(allBox(tree).props['aria-checked'],'mixed');assert.equal(nodes(tree,n=>n.type==='input'&&n.props['aria-label']?.startsWith('Receive ID'))[1].props.checked,false);
+});
+
+function shipmentTable(more={}){
+ const ts=require('typescript'),source=read('components/ShipmentFixtureReceipt.tsx'),exports={},states=[];let cursor=0;
+ const jsx=(type,props)=>({type,props});const React={Fragment:'Fragment',useState(initial){const i=cursor++;if(!(i in states))states[i]=typeof initial==='function'?initial():initial;return[states[i],v=>{states[i]=typeof v==='function'?v(states[i]):v;}];}};
+ const fullActive=new Function('listReturnQuantities',activeCode+';return {activeGroupKind,activeQuantityText,activeRowCounts,activeSerialReference,activeSerialStatus,activeLineOutside,canReceiveActiveItem,localEventLedCabinetArea};')(listReturnQuantities);
+ const styles=new Proxy({},{get:(_o,k)=>String(k)}),imports={'react':React,'react-dom':{createPortal:v=>v},'react/jsx-runtime':{jsx,jsxs:jsx},'lucide-react':new Proxy({},{get:(_o,k)=>String(k)}),'@/lib/activeListLayout':fullActive,'@/lib/missingEquipment':{canMarkMissing:()=>false,missingCount:q=>Number(q)||0},'./ReceivedCorrectionAction':{__esModule:true,default:'Correction'},'./SerialBatchReceiveDialog':{__esModule:true,default:'SerialBatchReceiveDialog'},'@/lib/serialBatchReceive':batch,'./ActiveListEquipmentTable.module.css':{__esModule:true,default:styles}};
+ const code=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
+ new Function('require','exports',code)(name=>imports[name]??assert.fail(name),exports);
+ const lighting=(n,extra={})=>unit(n,{metadata:{category:'lighting',subcategory:'lighting-fixtures'},...extra});
+ const groups=[{key:'a',displayName:'Wash',items:[lighting(1),lighting(2,{returned_ok_quantity:1})]},{key:'b',displayName:'Profile',items:[lighting(3),lighting(4,{missing_quantity:1})]},{key:'c',displayName:'Projector',items:[unit(5,{metadata:{subcategory:'projectors'}})]}];
+ const props={list:list({list_type:'transfer_in',branch_transfer_id:id(200)}),groups,manager:true,canReceive:true,busy:false,receivingItemId:null,hiddenSerialPdfKeys:new Set(),onToggleSerialPdf(){},items:groups[0].items,title:groups[0].displayName,presentGroup:g=>({category:'Lighting fixtures',photoUrl:'',brand:'Brand',model:g.displayName,primaryName:g.displayName}),onReceive(){},onCorrect(){},onMissing(){},onConfirm:async()=>{throw Error('Should only be called on confirmation');},onRefresh(){},...more,canReceive:(more.manager??true)&&(more.canReceive??true)};
+ return{render(){cursor=0;return exports.default(props);}};
+}
+const nodeText=v=>v==null||typeof v==='boolean'?'':typeof v!=='object'?String(v):Array.isArray(v)?v.map(nodeText).join(''):nodeText(v.props?.children);
+test('row Receive all fixtures selects only the outstanding serials of its own fixture model',()=>{
+ const app=shipmentTable();let tree=app.render();const button=nodes(tree,n=>n.type==='button'&&nodeText(n).startsWith('Receive all fixtures'))[0];assert.ok(button);assert.equal(nodeText(button),'Receive all fixtures (1)');button.props.onClick();tree=app.render();
+ const dialog=nodes(tree,n=>n.type==='SerialBatchReceiveDialog')[0];assert.ok(dialog);assert.equal(dialog.props.items.length,2);assert.deepEqual(dialog.props.items.filter(batch.isOutstandingSerial).map(i=>i.id),[id(1)]);assert.equal(dialog.props.selectAllOnOpen,true);assert.equal(Boolean(dialog.props.showModelNames),false);assert.equal(dialog.props.title,'Wash');
+});
+test('Receive all fixtures is absent for viewers, outgoing shipments and closed lists, and is disabled while busy',()=>{
+ for(const more of [{manager:false},{canReceive:false},{list:list({list_type:'transfer_out',branch_transfer_id:id(200)})},{list:list({list_type:'transfer_in',branch_transfer_id:id(200),status:'closed'})}])assert.equal(nodes(shipmentTable(more).render(),n=>n.type==='button'&&nodeText(n).startsWith('Receive all fixtures')).length,0);
+ assert.equal(nodes(shipmentTable({busy:true}).render(),n=>n.type==='button'&&nodeText(n).startsWith('Receive all fixtures'))[0].props.disabled,true);
+});
+
+
+test('each fixture row opens its own model title/serial selection and cannot receive a sibling model',()=>{
+ const values=[unit(10,{metadata:{subcategory:'lighting-fixtures'}}),unit(11,{metadata:{subcategory:'lighting-fixtures'},returned_ok_quantity:1})];
+ const row=shipmentTable({title:'Ayrton Cobra',items:values});let tree=row.render();const button=nodes(tree,n=>n.type==='button'&&nodeText(n).startsWith('Receive all fixtures'))[0];
+ assert.equal(button.props['aria-label'],'Receive all Ayrton Cobra fixtures (1)');button.props.onClick();tree=row.render();
+ const dialog=nodes(tree,n=>n.type==='SerialBatchReceiveDialog')[0];assert.equal(dialog.props.title,'Ayrton Cobra');assert.deepEqual(dialog.props.items.map(i=>i.id),[id(10),id(11)]);assert.ok(!dialog.props.items.some(i=>i.id===id(1)||i.id===id(3)));
+});
+test('shipment receipt control is mounted inside the fixture row beside Qty, without a global receipt bar',()=>{
+ const parent=read('components/EquipmentListDetailsClient.tsx'),receipt=read('components/ShipmentFixtureReceipt.tsx'),css=read('components/EquipmentListRows.module.css');
+ assert.equal((parent.match(/<ShipmentFixtureReceipt/g)||[]).length,1);
+ assert.ok(parent.indexOf('<ShipmentFixtureReceipt')>parent.indexOf('visibleGroups.map((group, groupIndex)'));
+ assert.match(parent,/<ShipmentFixtureReceipt[\s\S]*?items=\{group.items\} title=\{group.displayName\}/);
+ assert.ok(!receipt.includes('shipmentReceiveBar'));assert.match(css,/\.shipmentReceipt\s*\{[^}]*grid-column:\s*3;[^}]*grid-row:\s*1/);
 });

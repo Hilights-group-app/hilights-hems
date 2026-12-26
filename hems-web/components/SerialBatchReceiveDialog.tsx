@@ -5,14 +5,15 @@ import { createPortal } from "react-dom";
 import { Loader2, RotateCcw, X } from "lucide-react";
 import type { EquipmentList, EquipmentListItem } from "@/lib/equipmentLists";
 import { activeSerialReference, activeSerialStatus } from "@/lib/activeListLayout";
-import { canBatchReceiveSerials, isOutstandingSerial, selectSerialReceiptLines, MAX_SERIAL_RECEIPT_BATCH } from "@/lib/serialBatchReceive";
+import { canBatchReceiveSerials, isBranchSerialReceipt, isOutstandingSerial, selectSerialReceiptLines, MAX_SERIAL_RECEIPT_BATCH } from "@/lib/serialBatchReceive";
 import styles from "./ActiveListEquipmentTable.module.css";
 
-export default function SerialBatchReceiveDialog({ list, title, items, canReceive, busy, onClose, onConfirm, onRefresh }: {
+export default function SerialBatchReceiveDialog({ list, title, items, canReceive, busy, selectAllOnOpen = false, showModelNames = false, onClose, onConfirm, onRefresh }: {
   list: EquipmentList; title: string; items: EquipmentListItem[]; canReceive: boolean; busy: boolean;
+  selectAllOnOpen?: boolean; showModelNames?: boolean;
   onClose: () => void; onConfirm: (items: EquipmentListItem[]) => Promise<boolean>; onRefresh: () => void;
 }) {
-  const [selected,setSelected] = useState<Set<string>>(() => new Set());
+  const [selected,setSelected] = useState<Set<string>>(() => new Set(selectAllOnOpen ? items.filter(isOutstandingSerial).map(item => item.id) : []));
   const [saving,setSaving] = useState(false),[blocked,setBlocked] = useState(false),[error,setError] = useState("");
   const allRef = useRef<HTMLInputElement>(null),panel = useRef<HTMLDivElement>(null),running = useRef(false),mounted = useRef(true);
   const eligible = items.filter(isOutstandingSerial),eligibleIds = new Set(eligible.map(item => item.id));
@@ -47,14 +48,14 @@ export default function SerialBatchReceiveDialog({ list, title, items, canReceiv
     }}>
     <button type="button" className={styles.pickerBackdrop} disabled={waiting} aria-label="Close serial selection" onClick={close}/>
     <div ref={panel} className={styles.picker}>
-      <div className={styles.pickerHeading}><div><h2>Receive equipment</h2><p>{title}</p></div><button type="button" className={styles.closeButton} disabled={waiting} onClick={close} aria-label="Close"><X size={17}/></button></div>
-      <p className={styles.pickerHelp}>Choose equipment physically back in the warehouse. Received and Missing units cannot be selected.</p>
+      <div className={styles.pickerHeading}><div><h2>{isBranchSerialReceipt(list) ? "Receive shipment fixtures" : "Receive equipment"}</h2><p>{title}</p></div><button type="button" className={styles.closeButton} disabled={waiting} onClick={close} aria-label="Close"><X size={17}/></button></div>
+      <p className={styles.pickerHelp}>{isBranchSerialReceipt(list) ? "Confirm these fixtures have physically arrived. Uncheck any that have not arrived or need maintenance; receive those separately." : "Choose equipment physically back in the warehouse. Received and Missing units cannot be selected."}</p>
       <div className={styles.batchToolbar}><label><input ref={allRef} type="checkbox" checked={all} aria-checked={partial?"mixed":all} onChange={toggleAll} disabled={waiting||blocked||!allowed||!eligible.length}/><span>Select all</span></label><span aria-live="polite">{selectedCount} / {eligible.length} selected</span></div>
       <div className={styles.pickerRows}>{items.map(item=>{
         const reference=activeSerialReference(item),available=isOutstandingSerial(item),status=activeSerialStatus(item);
         return <label key={item.id} className={`${styles.batchSerialRow} ${available?"":styles.batchDisabled}`}>
           <input type="checkbox" checked={available&&selected.has(item.id)} disabled={waiting||blocked||!allowed||!available} onChange={()=>toggle(item.id)} aria-label={`Receive ID ${reference.id} · Serial ${reference.serial}`}/>
-          <span><strong>ID: {reference.id}</strong><span>{reference.serial}</span></span><small className={available?styles.out:status.tone==="missing"?styles.missing:styles.muted}>{available?"Out":status.label==="Out"?"Review":status.label}</small>
+          <span>{showModelNames ? <small className={styles.batchModelName}>{item.display_name}</small> : null}<strong>ID: {reference.id}</strong><span>{reference.serial}</span></span><small className={available?styles.out:status.tone==="missing"?styles.missing:styles.muted}>{available?(isBranchSerialReceipt(list)?"Incoming":"Out"):status.label==="Out"?"Review":status.label}</small>
         </label>;
       })}</div>
       {changed?<p role="alert" className={styles.batchError}>Some selected serials changed. Choose Select all again or refresh before receiving.</p>:null}

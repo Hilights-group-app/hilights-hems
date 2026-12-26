@@ -9,3 +9,8 @@
 
 /* Keep the common remove action beside Qty rather than adding a second line. */
 .tools:has(> button[aria-label^="Remove"]:only-child) { grid-column: 3; grid-row: 1; align-self: start; }
+
+/* Shipment fixture action stays beside its own name and quantity on the first row. */
+.shipmentRow { grid-template-columns: minmax(0,1fr) minmax(28px,max-content) max-content; align-items: center; }
+.shipmentRow .details > div:first-child { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+.shipmentReceipt { display: flex; grid-column: 3; grid-row: 1; align-items: center; justify-content: flex-end; }
